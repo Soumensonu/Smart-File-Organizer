@@ -1,0 +1,857 @@
+package com.smartfileorganizer.feature.explorer
+
+import android.os.Environment
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.smartfileorganizer.core.ui.components.CompressZipDialog
+import com.smartfileorganizer.core.ui.components.CreateNewFileDialog
+import com.smartfileorganizer.core.ui.components.FileMoreActionsDialog
+import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
+import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
+import com.smartfileorganizer.core.ui.components.FolderPickerDialog
+import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
+import com.smartfileorganizer.core.ui.components.RenameFileDialog
+import com.smartfileorganizer.core.ui.components.SafeDeleteConfirmDialog
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.utils.FileActionHelper
+import com.smartfileorganizer.core.utils.FileThumbnailView
+import com.smartfileorganizer.core.utils.MediaThumbnailLoader
+import com.smartfileorganizer.data.fileops.FileOperationsRepository
+import com.smartfileorganizer.data.fileops.FilePropertiesInfo
+import com.smartfileorganizer.data.scanner.FileScannerRepository
+import com.smartfileorganizer.data.scanner.ScannedFile
+import com.smartfileorganizer.data.trash.TrashRepository
+import com.smartfileorganizer.feature.category.MediaPreviewDialog
+import com.smartfileorganizer.feature.home.getCategoryUiModelById
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+/**
+ * UI entry representing a single file or directory inside [StorageExplorerScreen].
+ */
+data class StorageDirectoryEntry(
+    val path: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModified: Long,
+    val childItemCount: Int = 0,
+    val scannedFile: ScannedFile? = null
+)
+
+/**
+ * 3D Elevated Internal Storage Folder Explorer (`AppRoute.EXPLORER`).
+ * Enables browsing all folders (`Download`, `Documents`, `Pictures`, `DCIM`, `SmartOrganized`, etc.),
+ * creating new folders & files, inspecting item counts/sizes, previewing photos/videos, editing text/code files,
+ * and running all file operations (`Copy`, `Move`, `Rename`, `ZIP`, `Unzip`, `Recycle Bin`, `Properties`).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StorageExplorerScreen(
+    fileOpsRepository: FileOperationsRepository = remember { FileOperationsRepository() },
+    trashRepository: TrashRepository = remember { TrashRepository() },
+    onOpenTextEditor: (String) -> Unit = {},
+    onStorageMutated: () -> Unit = {},
+    onBackClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val rootDir = remember {
+        runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+            ?: File("/storage/emulated/0")
+    }
+    val rootPath = rootDir.absolutePath
+
+    var currentDirPath by remember { mutableStateOf(rootPath) }
+    var entries by remember { mutableStateOf<List<StorageDirectoryEntry>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    // Dialog states
+    var activeMoreEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var openAsEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var renameEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var compressEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var deleteEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var folderPickerState by remember {
+        mutableStateOf<Pair<FolderPickerActionMode, StorageDirectoryEntry>?>(null)
+    }
+    var activeProperties by remember { mutableStateOf<FilePropertiesInfo?>(null) }
+    var showNewItemMenu by remember { mutableStateOf(false) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showCreateFileDialog by remember { mutableStateOf(false) }
+    var newFolderNameInput by remember { mutableStateOf("") }
+    var previewVisualFilePath by remember { mutableStateOf<String?>(null) }
+
+    val isAtRoot = currentDirPath == rootPath || !currentDirPath.startsWith(rootPath)
+
+    BackHandler {
+        if (!isAtRoot) {
+            val parent = File(currentDirPath).parentFile
+            currentDirPath = if (parent != null && parent.absolutePath.startsWith(rootPath)) {
+                parent.absolutePath
+            } else {
+                rootPath
+            }
+        } else {
+            onBackClick()
+        }
+    }
+
+    LaunchedEffect(currentDirPath, refreshTrigger) {
+        isLoading = true
+        entries = withContext(Dispatchers.IO) {
+            val dir = File(currentDirPath)
+            val children = runCatching { dir.listFiles() }.getOrNull().orEmpty()
+            children
+                .filter { !it.name.startsWith(".") }
+                .sortedWith(
+                    compareByDescending<File> { it.isDirectory }
+                        .thenBy { it.name.lowercase(Locale.ROOT) }
+                )
+                .map { child ->
+                    if (child.isDirectory) {
+                        val subItems = runCatching {
+                            child.listFiles()?.count { !it.name.startsWith(".") } ?: 0
+                        }.getOrDefault(0)
+                        StorageDirectoryEntry(
+                            path = child.absolutePath,
+                            name = child.name,
+                            isDirectory = true,
+                            sizeBytes = 0L,
+                            lastModified = child.lastModified(),
+                            childItemCount = subItems
+                        )
+                    } else {
+                        val ext = child.extension.lowercase(Locale.ROOT)
+                        val categoryId = FileScannerRepository.resolveCategoryId(ext) ?: "documents"
+                        val scanned = ScannedFile(
+                            id = child.absolutePath,
+                            name = child.name,
+                            path = child.absolutePath,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            extension = ext,
+                            categoryId = categoryId
+                        )
+                        StorageDirectoryEntry(
+                            path = child.absolutePath,
+                            name = child.name,
+                            isDirectory = false,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            scannedFile = scanned
+                        )
+                    }
+                }
+        }
+        isLoading = false
+    }
+
+    val breadcrumbText = remember(currentDirPath, rootPath) {
+        if (currentDirPath == rootPath) {
+            "Internal Storage"
+        } else {
+            "Internal Storage" + currentDirPath.removePrefix(rootPath).replace("/", " › ")
+        }
+    }
+
+    val visualMediaFilesInFolder = remember(entries) {
+        entries.mapNotNull { it.scannedFile }
+            .filter { MediaThumbnailLoader.isVisualMediaCategory(it.categoryId) }
+    }
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("storage_explorer_screen"),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = if (isAtRoot) "Browse Storage" else File(currentDirPath).name,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${entries.size} items",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            if (!isAtRoot) {
+                                val parent = File(currentDirPath).parentFile
+                                currentDirPath = if (parent != null && parent.absolutePath.startsWith(rootPath)) {
+                                    parent.absolutePath
+                                } else {
+                                    rootPath
+                                }
+                            } else {
+                                onBackClick()
+                            }
+                        },
+                        modifier = Modifier.testTag("explorer_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Navigate Back"
+                        )
+                    }
+                },
+                actions = {
+                    Box {
+                        FilledTonalIconButton(
+                            onClick = { showNewItemMenu = true },
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .testTag("explorer_new_item_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "New File or Folder"
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showNewItemMenu,
+                            onDismissRequest = { showNewItemMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "New File",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.NoteAdd,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showNewItemMenu = false
+                                    showCreateFileDialog = true
+                                },
+                                modifier = Modifier.testTag("explorer_menu_new_file")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "New Folder",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.CreateNewFolder,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF59E0B)
+                                    )
+                                },
+                                onClick = {
+                                    showNewItemMenu = false
+                                    newFolderNameInput = ""
+                                    showCreateFolderDialog = true
+                                },
+                                modifier = Modifier.testTag("explorer_menu_new_folder")
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Breadcrumb bar
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = breadcrumbText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            when {
+                isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                entries.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp)
+                            .testTag("explorer_empty_folder_state"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        ThreeDIconOrb(
+                            icon = Icons.Default.FolderOpen,
+                            accentColor = Color(0xFFF59E0B),
+                            orbSize = 76.dp,
+                            iconSize = 38.dp,
+                            cornerRadius = 24.dp
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "This Folder is Empty",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxSize()
+                            .testTag("explorer_entries_list"),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(
+                            items = entries,
+                            key = { it.path }
+                        ) { entry ->
+                            ExplorerEntryRow(
+                                entry = entry,
+                                onPrimaryClick = {
+                                    if (entry.isDirectory) {
+                                        currentDirPath = entry.path
+                                    } else {
+                                        val sf = entry.scannedFile
+                                        when {
+                                            sf != null && MediaThumbnailLoader.isVisualMediaCategory(sf.categoryId) -> {
+                                                previewVisualFilePath = sf.path
+                                            }
+                                            FileOperationsRepository.isEditableTextFile(entry.name) -> {
+                                                onOpenTextEditor(entry.path)
+                                            }
+                                            else -> {
+                                                val res = FileActionHelper.openFile(context, entry.path)
+                                                if (!res.isSuccess && res.errorMessage != null) {
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(res.errorMessage)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                onMoreClick = {
+                                    activeMoreEntry = entry
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Visual media full-screen preview
+    val activePreviewPath = previewVisualFilePath
+    if (activePreviewPath != null && visualMediaFilesInFolder.isNotEmpty()) {
+        val idx = visualMediaFilesInFolder.indexOfFirst { it.path == activePreviewPath }
+            .takeIf { it >= 0 } ?: 0
+        MediaPreviewDialog(
+            files = visualMediaFilesInFolder,
+            currentIndex = idx,
+            selectedFileIds = emptySet(),
+            accentColor = MaterialTheme.colorScheme.primary,
+            onIndexChange = { nextIdx ->
+                visualMediaFilesInFolder.getOrNull(nextIdx)?.let { previewVisualFilePath = it.path }
+            },
+            onToggleSelectFile = {},
+            onOpenExternally = { file ->
+                FileActionHelper.openFile(context, file.path)
+            },
+            onShareFile = { file ->
+                FileActionHelper.shareFile(context, file.path)
+            },
+            onRequestDeleteFile = { file ->
+                previewVisualFilePath = null
+                entries.firstOrNull { it.path == file.path }?.let { deleteEntry = it }
+            },
+            onDismiss = { previewVisualFilePath = null }
+        )
+    }
+
+    // More (⋮) Dialog
+    activeMoreEntry?.let { entry ->
+        FileMoreActionsDialog(
+            fileName = entry.name,
+            isDirectory = entry.isDirectory,
+            onEditTextClick = if (!entry.isDirectory && FileOperationsRepository.isEditableTextFile(entry.name)) {
+                { onOpenTextEditor(entry.path) }
+            } else {
+                null
+            },
+            onOpenAsClick = if (!entry.isDirectory) {
+                { openAsEntry = entry }
+            } else {
+                null
+            },
+            onCopyToClick = {
+                folderPickerState = FolderPickerActionMode.COPY to entry
+            },
+            onMoveToClick = {
+                folderPickerState = FolderPickerActionMode.MOVE to entry
+            },
+            onRenameClick = {
+                renameEntry = entry
+            },
+            onCompressToZipClick = {
+                compressEntry = entry
+            },
+            onExtractZipClick = if (!entry.isDirectory && entry.name.lowercase(Locale.ROOT).endsWith(".zip")) {
+                { folderPickerState = FolderPickerActionMode.EXTRACT to entry }
+            } else {
+                null
+            },
+            onPropertiesClick = {
+                coroutineScope.launch {
+                    activeProperties = fileOpsRepository.getFileProperties(entry.path)
+                }
+            },
+            onShareClick = if (!entry.isDirectory) {
+                {
+                    val res = FileActionHelper.shareFile(context, entry.path)
+                    if (!res.isSuccess && res.errorMessage != null) {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(res.errorMessage)
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+            onMoveToTrashClick = {
+                deleteEntry = entry
+            },
+            onDeletePermanentlyClick = {
+                deleteEntry = entry
+            },
+            onDismiss = { activeMoreEntry = null }
+        )
+    }
+
+    openAsEntry?.let { entry ->
+        OpenAsMimeDialog(
+            fileName = entry.name,
+            onSelectCategory = { mimeCat ->
+                val res = FileActionHelper.openFileAs(context, entry.path, mimeCat.mimeType)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(res.errorMessage)
+                    }
+                }
+            },
+            onDismiss = { openAsEntry = null }
+        )
+    }
+
+    renameEntry?.let { entry ->
+        RenameFileDialog(
+            currentName = entry.name,
+            onConfirmRename = { newName ->
+                coroutineScope.launch {
+                    val res = fileOpsRepository.renameFile(context, entry.path, newName)
+                    if (res.isSuccess) {
+                        refreshTrigger++
+                        onStorageMutated()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { renameEntry = null }
+        )
+    }
+
+    compressEntry?.let { entry ->
+        val defaultZip = File(entry.name).nameWithoutExtension.ifBlank { "Archive" } + ".zip"
+        CompressZipDialog(
+            defaultZipName = defaultZip,
+            itemCount = 1,
+            onConfirmCompress = { zipName ->
+                coroutineScope.launch {
+                    val res = fileOpsRepository.compressToZip(
+                        context = context,
+                        sourcePaths = listOf(entry.path),
+                        targetDirPath = currentDirPath,
+                        zipFileName = zipName
+                    )
+                    if (res.isSuccess) {
+                        refreshTrigger++
+                        onStorageMutated()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { compressEntry = null }
+        )
+    }
+
+    folderPickerState?.let { (mode, entry) ->
+        FolderPickerDialog(
+            mode = mode,
+            itemCount = 1,
+            initialDirectoryPath = currentDirPath,
+            onConfirmDestination = { destFolder ->
+                folderPickerState = null
+                coroutineScope.launch {
+                    val res = when (mode) {
+                        FolderPickerActionMode.COPY ->
+                            fileOpsRepository.copyFilesToDirectory(context, listOf(entry.path), destFolder)
+                        FolderPickerActionMode.MOVE ->
+                            fileOpsRepository.moveFilesToDirectory(context, listOf(entry.path), destFolder)
+                        FolderPickerActionMode.EXTRACT ->
+                            fileOpsRepository.extractZip(context, entry.path, destFolder)
+                    }
+                    if (res.isSuccess) {
+                        refreshTrigger++
+                        onStorageMutated()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { folderPickerState = null }
+        )
+    }
+
+    deleteEntry?.let { entry ->
+        SafeDeleteConfirmDialog(
+            title = "Remove \"${entry.name}\"?",
+            subtitle = "You can move this item to the Recycle Bin for 30 days or delete it forever.",
+            itemSummary = entry.path,
+            onMoveToTrash = {
+                coroutineScope.launch {
+                    if (entry.isDirectory) {
+                        val deleted = withContext(Dispatchers.IO) { File(entry.path).deleteRecursively() }
+                        if (deleted) {
+                            refreshTrigger++
+                            onStorageMutated()
+                            snackbarHostState.showSnackbar("Removed folder \"${entry.name}\".")
+                        }
+                    } else {
+                        val res = trashRepository.moveFilesToTrash(context, listOf(entry.path))
+                        if (res.isSuccess) {
+                            refreshTrigger++
+                            onStorageMutated()
+                        }
+                        snackbarHostState.showSnackbar(res.message)
+                    }
+                }
+            },
+            onDeletePermanently = {
+                coroutineScope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        val f = File(entry.path)
+                        if (f.isDirectory) f.deleteRecursively() else f.delete()
+                    }
+                    if (deleted) {
+                        refreshTrigger++
+                        onStorageMutated()
+                        snackbarHostState.showSnackbar("Deleted \"${entry.name}\".")
+                    } else {
+                        snackbarHostState.showSnackbar("Could not delete \"${entry.name}\".")
+                    }
+                }
+            },
+            onDismiss = { deleteEntry = null }
+        )
+    }
+
+    activeProperties?.let { props ->
+        FilePropertiesDialog(
+            properties = props,
+            onDismiss = { activeProperties = null }
+        )
+    }
+
+    if (showCreateFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateFolderDialog = false },
+            title = {
+                Text(
+                    text = "New Folder",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = newFolderNameInput,
+                    onValueChange = { newFolderNameInput = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("explorer_new_folder_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val name = newFolderNameInput
+                        showCreateFolderDialog = false
+                        coroutineScope.launch {
+                            val res = fileOpsRepository.createFolder(currentDirPath, name)
+                            if (res.isSuccess) {
+                                refreshTrigger++
+                            }
+                            snackbarHostState.showSnackbar(res.message)
+                        }
+                    },
+                    modifier = Modifier.testTag("explorer_confirm_new_folder_button")
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateFolderDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showCreateFileDialog) {
+        CreateNewFileDialog(
+            onConfirmCreateFile = { fileName, initialContent ->
+                showCreateFileDialog = false
+                coroutineScope.launch {
+                    val createdFile = fileOpsRepository.createFile(
+                        context = context,
+                        parentDirPath = currentDirPath,
+                        fileName = fileName,
+                        initialContent = initialContent
+                    )
+                    if (createdFile != null) {
+                        refreshTrigger++
+                        onStorageMutated()
+                        snackbarHostState.showSnackbar("Created \"${createdFile.name}\"")
+                    } else {
+                        snackbarHostState.showSnackbar("Could not create file \"$fileName\"")
+                    }
+                }
+            },
+            onDismiss = { showCreateFileDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ExplorerEntryRow(
+    entry: StorageDirectoryEntry,
+    onPrimaryClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    val accentColor = if (entry.isDirectory) {
+        Color(0xFFF59E0B)
+    } else {
+        getCategoryUiModelById(entry.scannedFile?.categoryId ?: "documents").accentColor
+    }
+
+    ThreeDElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("explorer_entry_${entry.name}"),
+        shape = RoundedCornerShape(18.dp),
+        accentTint = accentColor,
+        elevation = 6.dp,
+        onClick = onPrimaryClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (entry.isDirectory) {
+                ThreeDIconOrb(
+                    icon = Icons.Default.Folder,
+                    accentColor = Color(0xFFF59E0B),
+                    orbSize = 48.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 14.dp
+                )
+            } else {
+                val sf = entry.scannedFile
+                val catMeta = getCategoryUiModelById(sf?.categoryId ?: "documents")
+                if (sf != null) {
+                    FileThumbnailView(
+                        file = sf,
+                        fallbackIcon = catMeta.icon,
+                        accentColor = catMeta.accentColor,
+                        contentScale = ContentScale.Crop,
+                        iconSize = 22.dp,
+                        targetSizePx = 200,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    ThreeDIconOrb(
+                        icon = Icons.Default.Description,
+                        accentColor = accentColor,
+                        orbSize = 48.dp,
+                        iconSize = 24.dp,
+                        cornerRadius = 14.dp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                val metaSubtitle = if (entry.isDirectory) {
+                    "${entry.childItemCount} ${if (entry.childItemCount == 1) "item" else "items"} • ${FileScannerRepository.formatLastModifiedDate(entry.lastModified)}"
+                } else {
+                    "${FileScannerRepository.formatFileSize(entry.sizeBytes)} • ${FileScannerRepository.formatLastModifiedDate(entry.lastModified)}"
+                }
+                Text(
+                    text = metaSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.testTag("explorer_more_button_${entry.name}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Options for ${entry.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

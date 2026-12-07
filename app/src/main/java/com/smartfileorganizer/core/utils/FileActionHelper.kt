@@ -9,12 +9,23 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Result wrapper returned by [FileActionHelper.openFile] and [FileActionHelper.shareFile].
+ * Result wrapper returned by [FileActionHelper.openFile], [FileActionHelper.openFileAs], and [FileActionHelper.shareFile].
  */
 data class FileActionResult(
     val isSuccess: Boolean,
     val errorMessage: String? = null
 )
+
+/**
+ * Supported explicit MIME categories for "Open As".
+ */
+enum class OpenAsMimeCategory(val label: String, val mimeType: String, val subtitle: String) {
+    TEXT("Text", "text/plain", "Open in text or code viewer"),
+    IMAGE("Image", "image/*", "Open in photo gallery or image viewer"),
+    AUDIO("Audio", "audio/*", "Open in music or audio player"),
+    VIDEO("Video", "video/*", "Open in video player"),
+    OTHER("Other App", "*/*", "Choose from any installed app")
+}
 
 /**
  * Utility object for opening and sharing device files safely using Android's [FileProvider].
@@ -41,6 +52,7 @@ object FileActionHelper {
         "aac" to "audio/aac",
         "ogg" to "audio/ogg",
         "m4a" to "audio/mp4",
+        "opus" to "audio/ogg",
         "pdf" to "application/pdf",
         "doc" to "application/msword",
         "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -50,6 +62,8 @@ object FileActionHelper {
         "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "txt" to "text/plain",
         "csv" to "text/csv",
+        "json" to "application/json",
+        "xml" to "text/xml",
         "rtf" to "application/rtf",
         "apk" to "application/vnd.android.package-archive",
         "zip" to "application/zip",
@@ -85,6 +99,24 @@ object FileActionHelper {
      */
     fun openFile(context: Context, filePath: String): FileActionResult {
         val file = File(filePath)
+        val mimeType = resolveMimeType(file.name)
+        return openFileInternal(context, file, mimeType, useChooser = false)
+    }
+
+    /**
+     * Opens a file at [filePath] forcing a specific [explicitMimeType] and presenting an app chooser.
+     */
+    fun openFileAs(context: Context, filePath: String, explicitMimeType: String): FileActionResult {
+        val file = File(filePath)
+        return openFileInternal(context, file, explicitMimeType, useChooser = true)
+    }
+
+    private fun openFileInternal(
+        context: Context,
+        file: File,
+        mimeType: String,
+        useChooser: Boolean
+    ): FileActionResult {
         if (!file.exists() || !file.isFile) {
             return FileActionResult(
                 isSuccess = false,
@@ -95,14 +127,20 @@ object FileActionHelper {
         return try {
             val authority = "${context.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(context, authority, file)
-            val mimeType = resolveMimeType(file.name)
 
             val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
 
-            context.startActivity(viewIntent)
+            if (useChooser) {
+                val chooser = Intent.createChooser(viewIntent, "Open \"${file.name}\" with").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } else {
+                context.startActivity(viewIntent)
+            }
             FileActionResult(isSuccess = true)
         } catch (e: ActivityNotFoundException) {
             FileActionResult(
@@ -240,4 +278,3 @@ object FileActionHelper {
         }
     }
 }
-

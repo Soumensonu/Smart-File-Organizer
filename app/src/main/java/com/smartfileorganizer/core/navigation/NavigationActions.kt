@@ -42,6 +42,36 @@ class NavigationActions(val navController: NavHostController) {
         }
     }
 
+    fun navigateToTrash() {
+        navController.navigate(AppRoute.TRASH) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToExplorer() {
+        navController.navigate(AppRoute.EXPLORER) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToCleaner() {
+        navController.navigate(AppRoute.CLEANER) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToWhatsAppCleaner() {
+        navController.navigate(AppRoute.WHATSAPP_CLEANER) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToTextEditor(filePath: String) {
+        navController.navigate(AppRoute.textEditorRoute(filePath)) {
+            launchSingleTop = true
+        }
+    }
+
     fun navigateBack() {
         navController.popBackStack()
     }

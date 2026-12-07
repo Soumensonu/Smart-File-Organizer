@@ -31,8 +31,12 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
@@ -238,6 +242,10 @@ fun HomeScreen(
     onInitialLoad: () -> Unit = {},
     onScanAndOrganizeClick: (() -> Unit)? = null,
     onFindDuplicatesClick: (() -> Unit)? = null,
+    onBrowseStorageClick: (() -> Unit)? = null,
+    onLargeFilesCleanerClick: (() -> Unit)? = null,
+    onWhatsAppCleanerClick: (() -> Unit)? = null,
+    onRecycleBinClick: (() -> Unit)? = null,
     lastMovedRecords: List<MovedFileRecord> = emptyList(),
     isUndoingOrganization: Boolean = false,
     onUndoLastOrganization: (((OrganizationResult) -> Unit) -> Unit)? = null,
@@ -273,7 +281,7 @@ fun HomeScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Offline-First Storage Intelligence",
+                                text = "Keep your storage clean and organized",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -451,12 +459,13 @@ fun HomeScreen(
                     )
                 }
 
-                // Smart Utilities Header & 3D "Find Duplicate Files" Action Card (Full width span)
+                // Storage Tools Section (Full width span)
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 8.dp)
+                            .padding(top = 10.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = "Storage Tools",
@@ -464,13 +473,57 @@ fun HomeScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // 1. Browse Storage (Internal Storage Folder Explorer)
+                        StorageToolActionCard(
+                            title = "Browse Storage",
+                            subtitle = "Explore folders, copy, move, rename, and manage ZIP files",
+                            icon = Icons.Default.FolderOpen,
+                            accentColor = Color(0xFFF59E0B),
+                            testTag = "browse_storage_tool_card",
+                            onClick = { onBrowseStorageClick?.invoke() }
+                        )
+
+                        // 2. Find Duplicate Files
                         FindDuplicatesActionCard(
                             onClick = {
-                                if (onFindDuplicatesClick != null) {
-                                    onFindDuplicatesClick()
-                                }
+                                onFindDuplicatesClick?.invoke()
                             }
+                        )
+
+                        // 3. Large Files & Junk (Large Files > 50 MB + Empty Folders)
+                        StorageToolActionCard(
+                            title = "Large Files & Junk",
+                            subtitle = "Find files over 50 MB and remove empty folders",
+                            icon = Icons.Default.CleaningServices,
+                            accentColor = Color(0xFFEF4444),
+                            testTag = "large_files_cleaner_card",
+                            onClick = { onLargeFilesCleanerClick?.invoke() }
+                        )
+
+                        // 4. WhatsApp Cleaner
+                        StorageToolActionCard(
+                            title = "WhatsApp Cleaner",
+                            subtitle = "Clean up sent and received WhatsApp photos, videos, and voice notes",
+                            icon = Icons.Default.ChatBubble,
+                            accentColor = Color(0xFF10B981),
+                            testTag = "whatsapp_cleaner_card",
+                            onClick = { onWhatsAppCleanerClick?.invoke() }
+                        )
+
+                        // 5. Recycle Bin (30-Day Trash with count badge)
+                        StorageToolActionCard(
+                            title = "Recycle Bin",
+                            subtitle = "Restore deleted files within 30 days or empty the bin",
+                            icon = Icons.Default.DeleteOutline,
+                            accentColor = Color(0xFF8B5CF6),
+                            badgeText = if (uiState.trashedFiles.isNotEmpty()) {
+                                "${uiState.trashedFiles.size} items"
+                            } else {
+                                "Empty"
+                            },
+                            testTag = "recycle_bin_tool_card",
+                            onClick = { onRecycleBinClick?.invoke() }
                         )
                     }
                 }
@@ -527,6 +580,108 @@ fun HomeScreen(
                 }
             }
         )
+    }
+}
+
+/**
+ * Reusable 3D Elevated Action Card for the Storage Tools section on HomeScreen.
+ */
+@Composable
+fun StorageToolActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    testTag: String,
+    badgeText: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ThreeDElevatedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        shape = RoundedCornerShape(22.dp),
+        accentTint = accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        elevation = 9.dp,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                ThreeDIconOrb(
+                    icon = icon,
+                    accentColor = accentColor,
+                    orbSize = 50.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 16.dp,
+                    contentDescription = title
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (badgeText != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = accentColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .border(
+                        width = 1.dp,
+                        color = accentColor.copy(alpha = 0.3f),
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Open $title",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 

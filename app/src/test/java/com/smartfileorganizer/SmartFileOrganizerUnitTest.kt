@@ -221,6 +221,139 @@ class SmartFileOrganizerUnitTest {
             com.smartfileorganizer.feature.category.defaultViewModeForCategory(FileScannerRepository.CATEGORY_DOCUMENTS)
         )
     }
-}
 
+    @Test
+    fun `FileOperationsRepository renames, copies, moves, compresses to ZIP, and extracts ZIP safely`() = runTest {
+        val repo = com.smartfileorganizer.data.fileops.FileOperationsRepository()
+        val srcDir = tempFolder.newFolder("SourceDir")
+        val destDir = tempFolder.newFolder("DestDir")
+        val unzipDir = tempFolder.newFolder("UnzipDir")
+
+        val noteFile = File(srcDir, "notes.txt").apply { writeText("Hello Smart File Organizer!") }
+
+        // 1. Rename without typing extension preserves .txt
+        val renameRes = repo.renameFile(context = null, filePath = noteFile.absolutePath, rawNewName = "renamed_notes")
+        assertTrue(renameRes.isSuccess)
+        val renamedFile = File(srcDir, "renamed_notes.txt")
+        assertTrue(renamedFile.exists())
+
+        // 2. Copy to destDir
+        val copyRes = repo.copyFilesToDirectory(
+            context = null,
+            sourcePaths = listOf(renamedFile.absolutePath),
+            targetDirPath = destDir.absolutePath
+        )
+        assertTrue(copyRes.isSuccess)
+        assertEquals(1, copyRes.affectedCount)
+        assertTrue(File(destDir, "renamed_notes.txt").exists())
+
+        // 3. Compress to ZIP
+        val zipRes = repo.compressToZip(
+            context = null,
+            sourcePaths = listOf(renamedFile.absolutePath),
+            targetDirPath = destDir.absolutePath,
+            zipFileName = "backup_bundle"
+        )
+        assertTrue(zipRes.isSuccess)
+        val zipFile = File(destDir, "backup_bundle.zip")
+        assertTrue(zipFile.exists())
+
+        // 4. Extract ZIP
+        val extractRes = repo.extractZip(
+            context = null,
+            zipFilePath = zipFile.absolutePath,
+            targetDirPath = unzipDir.absolutePath
+        )
+        assertTrue(extractRes.isSuccess)
+        assertEquals(1, extractRes.affectedCount)
+        val extractedFile = File(File(unzipDir, "backup_bundle"), "renamed_notes.txt")
+        assertTrue(extractedFile.exists())
+        assertEquals("Hello Smart File Organizer!", extractedFile.readText())
+    }
+
+    @Test
+    fun `TrashRepository moves files to recycle bin, serializes index, and restores to original path`() = runTest {
+        val trashRoot = tempFolder.newFolder("TrashTestRoot")
+        val docsDir = tempFolder.newFolder("UserDocs")
+        val sampleDoc = File(docsDir, "budget_2026.xlsx").apply { writeText("SpreadsheetPayload") }
+
+        val trashRepo = com.smartfileorganizer.data.trash.TrashRepository(
+            customRootDir = trashRoot
+        )
+
+        val trashRes = trashRepo.moveFilesToTrash(context = null, sourcePaths = listOf(sampleDoc.absolutePath))
+        assertTrue(trashRes.isSuccess)
+        assertEquals(1, trashRes.affectedCount)
+        assertFalse(sampleDoc.exists())
+
+        val trashedItems = trashRepo.loadTrashedFiles()
+        assertEquals(1, trashedItems.size)
+        assertEquals("budget_2026.xlsx", trashedItems.first().fileName)
+        assertEquals(30, trashedItems.first().daysRemaining())
+
+        val restoreRes = trashRepo.restoreFromTrash(
+            context = null,
+            trashedIds = trashedItems.map { it.trashedId }.toSet()
+        )
+        assertTrue(restoreRes.isSuccess)
+        assertEquals(1, restoreRes.affectedCount)
+        assertTrue(sampleDoc.exists())
+        assertEquals("SpreadsheetPayload", sampleDoc.readText())
+        assertTrue(trashRepo.loadTrashedFiles().isEmpty())
+    }
+
+    @Test
+    fun `FileOperationsRepository creates text files with default extension, avoids overwrite, reads and saves UTF-8 content`() = runTest {
+        val repo = com.smartfileorganizer.data.fileops.FileOperationsRepository()
+        val workspaceDir = tempFolder.newFolder("TextWorkspace")
+
+        // 1. Default .txt when extension omitted
+        val firstCreated = repo.createFile(
+            context = null,
+            parentDirPath = workspaceDir.absolutePath,
+            fileName = "todo_list",
+            initialContent = "1. Buy groceries\n2. Clean storage"
+        )
+        assertNotNull(firstCreated)
+        assertEquals("todo_list.txt", firstCreated!!.name)
+        assertEquals("1. Buy groceries\n2. Clean storage", repo.readTextFile(firstCreated.absolutePath))
+
+        // 2. Creating same filename again generates conflict-free name "todo_list (1).txt"
+        val duplicateCreated = repo.createFile(
+            context = null,
+            parentDirPath = workspaceDir.absolutePath,
+            fileName = "todo_list.txt",
+            initialContent = "Second copy"
+        )
+        assertNotNull(duplicateCreated)
+        assertEquals("todo_list (1).txt", duplicateCreated!!.name)
+
+        // 3. Save updated content and read back
+        val savedOk = repo.saveTextFile(
+            context = null,
+            filePath = firstCreated.absolutePath,
+            content = "Updated content with UTF-8 ✓"
+        )
+        assertTrue(savedOk)
+        assertEquals("Updated content with UTF-8 ✓", repo.readTextFile(firstCreated.absolutePath))
+    }
+
+    @Test
+    fun `FileOperationsRepository applyExtensionChip and isEditableTextFile work across code and text extensions`() {
+        val companion = com.smartfileorganizer.data.fileops.FileOperationsRepository
+        assertEquals("notes.md", companion.applyExtensionChip("notes.txt", ".md"))
+        assertEquals("project_plan.json", companion.applyExtensionChip("project_plan", ".json"))
+        assertEquals("notes.csv", companion.applyExtensionChip("", ".csv"))
+
+        assertTrue(companion.isEditableTextFile("readme.md"))
+        assertTrue(companion.isEditableTextFile("MainActivity.kt"))
+        assertTrue(companion.isEditableTextFile("config.json"))
+        assertTrue(companion.isEditableTextFile("index.html"))
+        assertFalse(companion.isEditableTextFile("movie.mp4"))
+        assertFalse(companion.isEditableTextFile("photo.jpg"))
+
+        assertEquals("text_editor?path={path}", AppRoute.TEXT_EDITOR)
+        assertTrue(AppRoute.textEditorRoute("/storage/emulated/0/notes.txt").startsWith("text_editor?path="))
+    }
+}
 

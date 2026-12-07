@@ -1,5 +1,7 @@
 package com.smartfileorganizer.core.navigation
 
+import java.net.URLEncoder
+
 /**
  * Route definitions for Smart File Organizer navigation.
  * Uses stable route constants for Navigation Compose baseline.
@@ -11,6 +13,17 @@ object AppRoute {
     const val CATEGORY_FILES = "category_files/{$ARG_CATEGORY_ID}"
     const val ORGANIZE_PREVIEW = "organize_preview"
     const val DUPLICATES = "duplicates"
+    const val TRASH = "trash"
+    const val EXPLORER = "explorer"
+    const val CLEANER = "cleaner"
+    const val WHATSAPP_CLEANER = "whatsapp_cleaner"
+    const val ARG_FILE_PATH = "path"
+    const val TEXT_EDITOR = "text_editor?path={$ARG_FILE_PATH}"
 
     fun categoryFilesRoute(categoryId: String): String = "category_files/$categoryId"
+
+    fun textEditorRoute(filePath: String): String {
+        val encoded = URLEncoder.encode(filePath, Charsets.UTF_8.name())
+        return "text_editor?path=$encoded"
+    }
 }

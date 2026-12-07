@@ -3,9 +3,7 @@ package com.smartfileorganizer.feature.category
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,15 +30,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
@@ -50,8 +52,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -89,13 +89,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.smartfileorganizer.core.ui.components.CompressZipDialog
+import com.smartfileorganizer.core.ui.components.FileMoreActionsDialog
+import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
+import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
+import com.smartfileorganizer.core.ui.components.FolderPickerDialog
+import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
+import com.smartfileorganizer.core.ui.components.RenameFileDialog
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
+import com.smartfileorganizer.data.fileops.FileOperationsRepository
+import com.smartfileorganizer.data.fileops.FilePropertiesInfo
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
 import com.smartfileorganizer.feature.home.getCategoryUiModelById
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 /**
@@ -178,9 +189,9 @@ fun filterAndSortCategoryFiles(
  * Features:
  * - List / Grid view toggle (defaulting to Grid for Images & Videos, List for other categories)
  * - Real EXIF-aware photo and video frame thumbnails via [FileThumbnailView]
- * - Multi-selection mode with Select All / Deselect All, Batch Share, and Batch Delete (with AlertDialog)
+ * - Multi-selection mode with Select All / Deselect All, Batch Copy, Batch Move, Batch ZIP, Batch Share, and Batch Delete
  * - Full-Screen Uncropped Popup Preview ([MediaPreviewDialog]) using [ContentScale.Fit] when tapping any photo/video
- * - Real-time filename Search bar and Sort chip selector
+ * - More (⋮) Menu on every file supporting Open As, Copy To, Move To, Rename, Compress to ZIP, Extract ZIP, Properties, Share, Recycle Bin, and Delete Permanently
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,6 +213,11 @@ fun CategoryFilesScreen(
         }
         cb(deletedCount, freedBytes)
     },
+    onMoveFileToTrash: ((ScannedFile, (Boolean) -> Unit) -> Unit)? = null,
+    onMoveMultipleFilesToTrash: ((List<ScannedFile>, (Int, Long) -> Unit) -> Unit)? = null,
+    onOpenTextEditor: ((String) -> Unit)? = null,
+    onRefreshScan: () -> Unit = {},
+    fileOpsRepository: FileOperationsRepository = remember { FileOperationsRepository() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -226,6 +242,16 @@ fun CategoryFilesScreen(
     var previewFileId by remember(categoryId) { mutableStateOf<String?>(null) }
     var filePendingSingleDeletion by remember { mutableStateOf<ScannedFile?>(null) }
     var showBatchDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    // Power-user file operation dialog states
+    var activeMoreMenuFile by remember { mutableStateOf<ScannedFile?>(null) }
+    var openAsFile by remember { mutableStateOf<ScannedFile?>(null) }
+    var renameTargetFile by remember { mutableStateOf<ScannedFile?>(null) }
+    var compressTargetFiles by remember { mutableStateOf<List<ScannedFile>?>(null) }
+    var folderPickerTarget by remember {
+        mutableStateOf<Pair<FolderPickerActionMode, List<ScannedFile>>?>(null)
+    }
+    var activeFileProperties by remember { mutableStateOf<FilePropertiesInfo?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -410,6 +436,21 @@ fun CategoryFilesScreen(
                 CategoryBatchActionBar(
                     selectedCount = validSelectedIds.size,
                     selectedSizeBytes = selectedTotalSizeBytes,
+                    onCopySelected = {
+                        if (selectedFilesList.isNotEmpty()) {
+                            folderPickerTarget = FolderPickerActionMode.COPY to selectedFilesList
+                        }
+                    },
+                    onMoveSelected = {
+                        if (selectedFilesList.isNotEmpty()) {
+                            folderPickerTarget = FolderPickerActionMode.MOVE to selectedFilesList
+                        }
+                    },
+                    onZipSelected = {
+                        if (selectedFilesList.isNotEmpty()) {
+                            compressTargetFiles = selectedFilesList
+                        }
+                    },
                     onShareSelected = {
                         val paths = selectedFilesList.map { it.path }
                         val result = FileActionHelper.shareMultipleFiles(context, paths)
@@ -512,6 +553,9 @@ fun CategoryFilesScreen(
                                     onToggleSelect = {
                                         toggleFileSelection(file.id)
                                     },
+                                    onMoreClick = {
+                                        activeMoreMenuFile = file
+                                    },
                                     onDeleteClick = {
                                         filePendingSingleDeletion = file
                                     }
@@ -572,6 +616,9 @@ fun CategoryFilesScreen(
                                             }
                                         }
                                     },
+                                    onMoreClick = {
+                                        activeMoreMenuFile = file
+                                    },
                                     onDeleteClick = {
                                         filePendingSingleDeletion = file
                                     }
@@ -626,7 +673,173 @@ fun CategoryFilesScreen(
         )
     }
 
-    // Single-file Delete Confirmation AlertDialog
+    // More (⋮) File Actions Dialog
+    activeMoreMenuFile?.let { file ->
+        FileMoreActionsDialog(
+            fileName = file.name,
+            isDirectory = false,
+            onEditTextClick = if (onOpenTextEditor != null && FileOperationsRepository.isEditableTextFile(file.name)) {
+                { onOpenTextEditor(file.path) }
+            } else {
+                null
+            },
+            onOpenAsClick = {
+                openAsFile = file
+            },
+            onCopyToClick = {
+                folderPickerTarget = FolderPickerActionMode.COPY to listOf(file)
+            },
+            onMoveToClick = {
+                folderPickerTarget = FolderPickerActionMode.MOVE to listOf(file)
+            },
+            onRenameClick = {
+                renameTargetFile = file
+            },
+            onCompressToZipClick = {
+                compressTargetFiles = listOf(file)
+            },
+            onExtractZipClick = if (file.name.lowercase(Locale.ROOT).endsWith(".zip")) {
+                { folderPickerTarget = FolderPickerActionMode.EXTRACT to listOf(file) }
+            } else {
+                null
+            },
+            onPropertiesClick = {
+                coroutineScope.launch {
+                    activeFileProperties = fileOpsRepository.getFileProperties(file.path)
+                }
+            },
+            onShareClick = {
+                val res = FileActionHelper.shareFile(context, file.path)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(res.errorMessage)
+                    }
+                }
+            },
+            onMoveToTrashClick = {
+                if (onMoveFileToTrash != null) {
+                    onMoveFileToTrash(file) { moved ->
+                        if (moved) {
+                            selectedFileIds = selectedFileIds - file.id
+                        }
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (moved) "Moved \"${file.name}\" to Recycle Bin" else "Could not move \"${file.name}\""
+                            )
+                        }
+                    }
+                } else {
+                    filePendingSingleDeletion = file
+                }
+            },
+            onDeletePermanentlyClick = {
+                filePendingSingleDeletion = file
+            },
+            onDismiss = { activeMoreMenuFile = null }
+        )
+    }
+
+    openAsFile?.let { file ->
+        OpenAsMimeDialog(
+            fileName = file.name,
+            onSelectCategory = { category ->
+                val res = FileActionHelper.openFileAs(context, file.path, category.mimeType)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(res.errorMessage)
+                    }
+                }
+            },
+            onDismiss = { openAsFile = null }
+        )
+    }
+
+    renameTargetFile?.let { file ->
+        RenameFileDialog(
+            currentName = file.name,
+            onConfirmRename = { newName ->
+                coroutineScope.launch {
+                    val res = fileOpsRepository.renameFile(context, file.path, newName)
+                    if (res.isSuccess) {
+                        onRefreshScan()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { renameTargetFile = null }
+        )
+    }
+
+    compressTargetFiles?.let { targetFiles ->
+        val defaultZip = if (targetFiles.size == 1) {
+            File(targetFiles.first().name).nameWithoutExtension.ifBlank { "Archive" } + ".zip"
+        } else {
+            "${categoryMeta.name}_Archive.zip"
+        }
+        val parentFolder = File(targetFiles.first().path).parentFile?.absolutePath
+            ?: "/storage/emulated/0"
+
+        CompressZipDialog(
+            defaultZipName = defaultZip,
+            itemCount = targetFiles.size,
+            onConfirmCompress = { zipName ->
+                coroutineScope.launch {
+                    val res = fileOpsRepository.compressToZip(
+                        context = context,
+                        sourcePaths = targetFiles.map { it.path },
+                        targetDirPath = parentFolder,
+                        zipFileName = zipName
+                    )
+                    if (res.isSuccess) {
+                        selectedFileIds = emptySet()
+                        isMultiSelectMode = false
+                        onRefreshScan()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { compressTargetFiles = null }
+        )
+    }
+
+    folderPickerTarget?.let { (mode, targetFiles) ->
+        val startFolder = File(targetFiles.first().path).parentFile?.absolutePath
+        FolderPickerDialog(
+            mode = mode,
+            itemCount = targetFiles.size,
+            initialDirectoryPath = startFolder,
+            onConfirmDestination = { destDir ->
+                folderPickerTarget = null
+                coroutineScope.launch {
+                    val paths = targetFiles.map { it.path }
+                    val res = when (mode) {
+                        FolderPickerActionMode.COPY ->
+                            fileOpsRepository.copyFilesToDirectory(context, paths, destDir)
+                        FolderPickerActionMode.MOVE ->
+                            fileOpsRepository.moveFilesToDirectory(context, paths, destDir)
+                        FolderPickerActionMode.EXTRACT ->
+                            fileOpsRepository.extractZip(context, paths.first(), destDir)
+                    }
+                    if (res.isSuccess) {
+                        selectedFileIds = emptySet()
+                        isMultiSelectMode = false
+                        onRefreshScan()
+                    }
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            },
+            onDismiss = { folderPickerTarget = null }
+        )
+    }
+
+    activeFileProperties?.let { props ->
+        FilePropertiesDialog(
+            properties = props,
+            onDismiss = { activeFileProperties = null }
+        )
+    }
+
+    // Single-file Delete Confirmation AlertDialog (preserves existing testTags)
     filePendingSingleDeletion?.let { targetFile ->
         AlertDialog(
             onDismissRequest = { filePendingSingleDeletion = null },
@@ -674,39 +887,68 @@ fun CategoryFilesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val fileToRemove = targetFile
-                        filePendingSingleDeletion = null
-
-                        // Advance or close full-screen preview if deleting the currently previewed file
-                        if (previewFileId == fileToRemove.id) {
-                            val idx = displayedFiles.indexOfFirst { it.id == fileToRemove.id }
-                            val nextNeighbor = displayedFiles.getOrNull(idx + 1)
-                                ?: displayedFiles.getOrNull(idx - 1)
-                            previewFileId = nextNeighbor?.id
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onMoveFileToTrash != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                val fileToTrash = targetFile
+                                filePendingSingleDeletion = null
+                                if (previewFileId == fileToTrash.id) {
+                                    val idx = displayedFiles.indexOfFirst { it.id == fileToTrash.id }
+                                    val nextNeighbor = displayedFiles.getOrNull(idx + 1)
+                                        ?: displayedFiles.getOrNull(idx - 1)
+                                    previewFileId = nextNeighbor?.id
+                                }
+                                onMoveFileToTrash(fileToTrash) { moved ->
+                                    if (moved) {
+                                        selectedFileIds = selectedFileIds - fileToTrash.id
+                                    }
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (moved) "Moved \"${fileToTrash.name}\" to Recycle Bin" else "Could not move \"${fileToTrash.name}\""
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("move_single_file_to_trash_button")
+                        ) {
+                            Text("Recycle Bin")
                         }
+                    }
 
-                        onDeleteFile(fileToRemove) { deleted ->
-                            if (deleted) {
-                                selectedFileIds = selectedFileIds - fileToRemove.id
+                    Button(
+                        onClick = {
+                            val fileToRemove = targetFile
+                            filePendingSingleDeletion = null
+
+                            if (previewFileId == fileToRemove.id) {
+                                val idx = displayedFiles.indexOfFirst { it.id == fileToRemove.id }
+                                val nextNeighbor = displayedFiles.getOrNull(idx + 1)
+                                    ?: displayedFiles.getOrNull(idx - 1)
+                                previewFileId = nextNeighbor?.id
                             }
-                            coroutineScope.launch {
+
+                            onDeleteFile(fileToRemove) { deleted ->
                                 if (deleted) {
-                                    snackbarHostState.showSnackbar("Deleted \"${fileToRemove.name}\"")
-                                } else {
-                                    snackbarHostState.showSnackbar("Could not delete \"${fileToRemove.name}\"")
+                                    selectedFileIds = selectedFileIds - fileToRemove.id
+                                }
+                                coroutineScope.launch {
+                                    if (deleted) {
+                                        snackbarHostState.showSnackbar("Deleted \"${fileToRemove.name}\"")
+                                    } else {
+                                        snackbarHostState.showSnackbar("Could not delete \"${fileToRemove.name}\"")
+                                    }
                                 }
                             }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    modifier = Modifier.testTag("confirm_delete_file_button")
-                ) {
-                    Text("Delete")
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.testTag("confirm_delete_file_button")
+                    ) {
+                        Text("Delete")
+                    }
                 }
             },
             dismissButton = {
@@ -720,7 +962,7 @@ fun CategoryFilesScreen(
         )
     }
 
-    // Batch Delete Confirmation AlertDialog
+    // Batch Delete Confirmation AlertDialog (preserves existing testTags)
     if (showBatchDeleteConfirmDialog && selectedFilesList.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { showBatchDeleteConfirmDialog = false },
@@ -771,27 +1013,50 @@ fun CategoryFilesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val batchToRemove = selectedFilesList
-                        showBatchDeleteConfirmDialog = false
-                        onDeleteMultipleFiles(batchToRemove) { deletedCount, freedBytes ->
-                            selectedFileIds = emptySet()
-                            isMultiSelectMode = false
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "Deleted $deletedCount files (${FileScannerRepository.formatFileSize(freedBytes)} freed)"
-                                )
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onMoveMultipleFilesToTrash != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                val batchToTrash = selectedFilesList
+                                showBatchDeleteConfirmDialog = false
+                                onMoveMultipleFilesToTrash(batchToTrash) { count, bytes ->
+                                    selectedFileIds = emptySet()
+                                    isMultiSelectMode = false
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Moved $count files (${FileScannerRepository.formatFileSize(bytes)}) to Recycle Bin"
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("move_batch_to_trash_button")
+                        ) {
+                            Text("Recycle Bin")
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    modifier = Modifier.testTag("confirm_batch_delete_button")
-                ) {
-                    Text("Delete All (${selectedFilesList.size})")
+                    }
+
+                    Button(
+                        onClick = {
+                            val batchToRemove = selectedFilesList
+                            showBatchDeleteConfirmDialog = false
+                            onDeleteMultipleFiles(batchToRemove) { deletedCount, freedBytes ->
+                                selectedFileIds = emptySet()
+                                isMultiSelectMode = false
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        "Deleted $deletedCount files (${FileScannerRepository.formatFileSize(freedBytes)} freed)"
+                                    )
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.testTag("confirm_batch_delete_button")
+                    ) {
+                        Text("Delete All (${selectedFilesList.size})")
+                    }
                 }
             },
             dismissButton = {
@@ -926,6 +1191,7 @@ private fun ScannedFileGridCard(
     onCardClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleSelect: () -> Unit,
+    onMoreClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -933,7 +1199,7 @@ private fun ScannedFileGridCard(
         MediaThumbnailLoader.isVisualMediaCategory(file.categoryId)
     }
 
-    com.smartfileorganizer.core.ui.components.ThreeDElevatedCard(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("scanned_file_grid_item_${file.name}"),
@@ -961,7 +1227,7 @@ private fun ScannedFileGridCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top-left selection checkbox badge (always accessible in grid for quick batch selection)
+                // Top-left selection checkbox badge
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1015,7 +1281,7 @@ private fun ScannedFileGridCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -1039,9 +1305,23 @@ private fun ScannedFileGridCard(
 
                 if (!isMultiSelectMode) {
                     IconButton(
+                        onClick = onMoreClick,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("more_file_options_${file.name}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options for ${file.name}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    IconButton(
                         onClick = onDeleteClick,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .testTag("delete_file_button_${file.name}")
                     ) {
                         Icon(
@@ -1070,10 +1350,11 @@ private fun ScannedFileListItem(
     onLongClick: () -> Unit,
     onToggleSelect: () -> Unit,
     onShareClick: () -> Unit,
+    onMoreClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    com.smartfileorganizer.core.ui.components.ThreeDElevatedCard(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("scanned_file_item_${file.name}"),
@@ -1167,23 +1448,43 @@ private fun ScannedFileListItem(
 
             IconButton(
                 onClick = onShareClick,
-                modifier = Modifier.testTag("share_file_button_${file.name}")
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("share_file_button_${file.name}")
             ) {
                 Icon(
                     imageVector = Icons.Default.Share,
                     contentDescription = "Share ${file.name}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             IconButton(
                 onClick = onDeleteClick,
-                modifier = Modifier.testTag("delete_file_button_${file.name}")
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("delete_file_button_${file.name}")
             ) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Delete ${file.name}",
-                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("more_file_options_${file.name}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More options for ${file.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -1194,6 +1495,9 @@ private fun ScannedFileListItem(
 private fun CategoryBatchActionBar(
     selectedCount: Int,
     selectedSizeBytes: Long,
+    onCopySelected: () -> Unit,
+    onMoveSelected: () -> Unit,
+    onZipSelected: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
@@ -1205,58 +1509,97 @@ private fun CategoryBatchActionBar(
             .fillMaxWidth()
             .testTag("category_batch_action_bar")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "$selectedCount selected",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = FileScannerRepository.formatFileSize(selectedSizeBytes),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            FilledTonalButton(
-                onClick = onShareSelected,
-                enabled = selectedCount > 0,
-                modifier = Modifier.testTag("batch_share_selected_button")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Share")
-            }
+                FilledTonalButton(
+                    onClick = onCopySelected,
+                    enabled = selectedCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("batch_copy_selected_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy")
+                }
 
-            Button(
-                onClick = onDeleteSelected,
-                enabled = selectedCount > 0,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                ),
-                modifier = Modifier.testTag("batch_delete_selected_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Delete ($selectedCount)")
+                FilledTonalButton(
+                    onClick = onMoveSelected,
+                    enabled = selectedCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("batch_move_selected_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Move")
+                }
+
+                FilledTonalButton(
+                    onClick = onZipSelected,
+                    enabled = selectedCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("batch_zip_selected_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderZip,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ZIP")
+                }
+
+                FilledTonalButton(
+                    onClick = onShareSelected,
+                    enabled = selectedCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("batch_share_selected_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share")
+                }
+
+                Button(
+                    onClick = onDeleteSelected,
+                    enabled = selectedCount > 0,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("batch_delete_selected_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Delete ($selectedCount • ${FileScannerRepository.formatFileSize(selectedSizeBytes)})")
+                }
             }
         }
     }

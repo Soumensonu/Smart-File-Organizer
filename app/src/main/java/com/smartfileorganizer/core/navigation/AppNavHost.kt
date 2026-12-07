@@ -16,17 +16,24 @@ import androidx.navigation.navArgument
 import com.smartfileorganizer.core.permissions.StoragePermissionGate
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.feature.category.CategoryFilesScreen
+import com.smartfileorganizer.feature.cleaner.StorageCleanerScreen
 import com.smartfileorganizer.feature.duplicates.DuplicatesScreen
 import com.smartfileorganizer.feature.duplicates.DuplicatesViewModel
+import com.smartfileorganizer.feature.editor.TextEditorScreen
+import com.smartfileorganizer.feature.explorer.StorageExplorerScreen
 import com.smartfileorganizer.feature.home.HomeScreen
 import com.smartfileorganizer.feature.home.HomeViewModel
 import com.smartfileorganizer.feature.organize.OrganizePreviewScreen
 import com.smartfileorganizer.feature.organize.OrganizeViewModel
+import com.smartfileorganizer.feature.trash.TrashScreen
+import com.smartfileorganizer.feature.whatsapp.WhatsAppCleanerScreen
+import java.net.URLDecoder
 
 /**
  * Root Navigation Host for Smart File Organizer.
  * Integrates the StoragePermissionGate, HomeViewModel, HomeScreen, CategoryFilesScreen,
- * OrganizePreviewScreen, and DuplicatesScreen.
+ * OrganizePreviewScreen, DuplicatesScreen, StorageExplorerScreen, StorageCleanerScreen,
+ * WhatsAppCleanerScreen, and TrashScreen.
  */
 @Composable
 fun AppNavHost(
@@ -64,6 +71,18 @@ fun AppNavHost(
                         onFindDuplicatesClick = {
                             navActions.navigateToDuplicates()
                         },
+                        onBrowseStorageClick = {
+                            navActions.navigateToExplorer()
+                        },
+                        onLargeFilesCleanerClick = {
+                            navActions.navigateToCleaner()
+                        },
+                        onWhatsAppCleanerClick = {
+                            navActions.navigateToWhatsAppCleaner()
+                        },
+                        onRecycleBinClick = {
+                            navActions.navigateToTrash()
+                        },
                         lastMovedRecords = organizeUiState.lastMovedRecords,
                         isUndoingOrganization = organizeUiState.isUndoing,
                         onUndoLastOrganization = { onUndoFinished ->
@@ -99,6 +118,18 @@ fun AppNavHost(
                 },
                 onDeleteMultipleFiles = { filesToRemove, onBatchResult ->
                     homeViewModel.deleteMultipleScannedFiles(filesToRemove, onBatchResult)
+                },
+                onMoveFileToTrash = { file, onResult ->
+                    homeViewModel.moveScannedFileToTrash(context, file, onResult)
+                },
+                onMoveMultipleFilesToTrash = { filesToTrash, onBatchResult ->
+                    homeViewModel.moveMultipleScannedFilesToTrash(context, filesToTrash, onBatchResult)
+                },
+                onOpenTextEditor = { filePath ->
+                    navActions.navigateToTextEditor(filePath)
+                },
+                onRefreshScan = {
+                    homeViewModel.scanFiles()
                 }
             )
         }
@@ -151,6 +182,95 @@ fun AppNavHost(
                 },
                 onBackClick = {
                     homeViewModel.scanFiles()
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(AppRoute.TRASH) {
+            TrashScreen(
+                trashedFiles = homeUiState.trashedFiles,
+                onRefreshTrash = { homeViewModel.refreshTrash() },
+                onRestoreFiles = { ids, onResult ->
+                    homeViewModel.restoreFromTrash(context, ids, onResult)
+                },
+                onDeletePermanently = { ids, onResult ->
+                    homeViewModel.deleteFromTrashPermanently(ids, onResult)
+                },
+                onEmptyTrash = { onResult ->
+                    homeViewModel.emptyTrash(onResult)
+                },
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(AppRoute.EXPLORER) {
+            StorageExplorerScreen(
+                onOpenTextEditor = { filePath ->
+                    navActions.navigateToTextEditor(filePath)
+                },
+                onStorageMutated = {
+                    homeViewModel.scanFiles()
+                },
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(AppRoute.CLEANER) {
+            val allFiles = remember(homeUiState.scannedFilesByCategory) {
+                homeUiState.scannedFilesByCategory.values.flatten()
+            }
+            StorageCleanerScreen(
+                allScannedFiles = allFiles,
+                onMoveFilesToTrash = { files, onResult ->
+                    homeViewModel.moveMultipleScannedFilesToTrash(context, files, onResult)
+                },
+                onDeleteFilesPermanently = { files, onResult ->
+                    homeViewModel.deleteMultipleScannedFiles(files, onResult)
+                },
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(AppRoute.WHATSAPP_CLEANER) {
+            WhatsAppCleanerScreen(
+                onMoveFilesToTrash = { files, onResult ->
+                    homeViewModel.moveMultipleScannedFilesToTrash(context, files, onResult)
+                },
+                onDeleteFilesPermanently = { files, onResult ->
+                    homeViewModel.deleteMultipleScannedFiles(files, onResult)
+                },
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(
+            route = AppRoute.TEXT_EDITOR,
+            arguments = listOf(
+                navArgument(AppRoute.ARG_FILE_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { backStackEntry ->
+            val rawArg = backStackEntry.arguments?.getString(AppRoute.ARG_FILE_PATH).orEmpty()
+            val decodedPath = remember(rawArg) {
+                runCatching { URLDecoder.decode(rawArg, Charsets.UTF_8.name()) }.getOrDefault(rawArg)
+            }
+            TextEditorScreen(
+                filePath = decodedPath,
+                onFileSaved = {
+                    homeViewModel.scanFiles()
+                },
+                onBackClick = {
                     navActions.navigateBack()
                 }
             )
