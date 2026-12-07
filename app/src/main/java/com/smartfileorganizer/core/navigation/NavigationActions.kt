@@ -1,0 +1,48 @@
+package com.smartfileorganizer.core.navigation
+
+import androidx.navigation.NavHostController
+
+/**
+ * Encapsulates navigation actions to navigate between destinations.
+ */
+class NavigationActions(val navController: NavHostController) {
+    fun navigateToHome() {
+        navController.navigate(AppRoute.HOME) {
+            popUpTo(navController.graph.startDestinationId) {
+                inclusive = true
+            }
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToPermission() {
+        navController.navigate(AppRoute.PERMISSION) {
+            popUpTo(navController.graph.startDestinationId) {
+                inclusive = true
+            }
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToCategoryFiles(categoryId: String) {
+        navController.navigate(AppRoute.categoryFilesRoute(categoryId)) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToOrganizePreview() {
+        navController.navigate(AppRoute.ORGANIZE_PREVIEW) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToDuplicates() {
+        navController.navigate(AppRoute.DUPLICATES) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateBack() {
+        navController.popBackStack()
+    }
+}

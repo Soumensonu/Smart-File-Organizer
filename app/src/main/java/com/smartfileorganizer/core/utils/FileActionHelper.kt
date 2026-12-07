@@ -1,0 +1,181 @@
+package com.smartfileorganizer.core.utils
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.Locale
+
+/**
+ * Result wrapper returned by [FileActionHelper.openFile] and [FileActionHelper.shareFile].
+ */
+data class FileActionResult(
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
+/**
+ * Utility object for opening and sharing device files safely using Android's [FileProvider].
+ */
+object FileActionHelper {
+
+    private val fallbackMimeTypes = mapOf(
+        "jpg" to "image/jpeg",
+        "jpeg" to "image/jpeg",
+        "png" to "image/png",
+        "webp" to "image/webp",
+        "gif" to "image/gif",
+        "heic" to "image/heic",
+        "bmp" to "image/bmp",
+        "mp4" to "video/mp4",
+        "mkv" to "video/x-matroska",
+        "avi" to "video/x-msvideo",
+        "mov" to "video/quicktime",
+        "webm" to "video/webm",
+        "3gp" to "video/3gpp",
+        "mp3" to "audio/mpeg",
+        "wav" to "audio/wav",
+        "flac" to "audio/flac",
+        "aac" to "audio/aac",
+        "ogg" to "audio/ogg",
+        "m4a" to "audio/mp4",
+        "pdf" to "application/pdf",
+        "doc" to "application/msword",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" to "application/vnd.ms-excel",
+        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" to "application/vnd.ms-powerpoint",
+        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "txt" to "text/plain",
+        "csv" to "text/csv",
+        "rtf" to "application/rtf",
+        "apk" to "application/vnd.android.package-archive",
+        "zip" to "application/zip",
+        "rar" to "application/vnd.rar",
+        "7z" to "application/x-7z-compressed",
+        "tar" to "application/x-tar",
+        "gz" to "application/gzip"
+    )
+
+    /**
+     * Resolves the MIME type for a filename or path using [MimeTypeMap] with a reliable fallback table
+     * and generic wildcard default.
+     */
+    fun resolveMimeType(fileNameOrPath: String): String {
+        val extension = fileNameOrPath
+            .substringAfterLast('.', missingDelimiterValue = "")
+            .lowercase(Locale.ROOT)
+            .trim()
+
+        if (extension.isEmpty()) return "*/*"
+
+        val systemMime = runCatching {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+        }.getOrNull()
+
+        return systemMime
+            ?: fallbackMimeTypes[extension]
+            ?: "*/*"
+    }
+
+    /**
+     * Opens a file at [filePath] with an external viewer app via [Intent.ACTION_VIEW] and [FileProvider].
+     */
+    fun openFile(context: Context, filePath: String): FileActionResult {
+        val file = File(filePath)
+        if (!file.exists() || !file.isFile) {
+            return FileActionResult(
+                isSuccess = false,
+                errorMessage = "File no longer exists on storage."
+            )
+        }
+
+        return try {
+            val authority = "${context.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(context, authority, file)
+            val mimeType = resolveMimeType(file.name)
+
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(viewIntent)
+            FileActionResult(isSuccess = true)
+        } catch (e: ActivityNotFoundException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "No installed app can open \"${file.name}\"."
+            )
+        } catch (e: IllegalArgumentException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Unable to generate a secure URI for \"${file.name}\"."
+            )
+        } catch (e: SecurityException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Permission denied while opening \"${file.name}\"."
+            )
+        } catch (e: Exception) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Could not open \"${file.name}\"."
+            )
+        }
+    }
+
+    /**
+     * Shares a file at [filePath] with other apps via [Intent.ACTION_SEND] chooser and [FileProvider].
+     */
+    fun shareFile(context: Context, filePath: String): FileActionResult {
+        val file = File(filePath)
+        if (!file.exists() || !file.isFile) {
+            return FileActionResult(
+                isSuccess = false,
+                errorMessage = "File no longer exists on storage."
+            )
+        }
+
+        return try {
+            val authority = "${context.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(context, authority, file)
+            val mimeType = resolveMimeType(file.name)
+
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val chooserIntent = Intent.createChooser(sendIntent, "Share File").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(chooserIntent)
+            FileActionResult(isSuccess = true)
+        } catch (e: ActivityNotFoundException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "No installed app is available to share \"${file.name}\"."
+            )
+        } catch (e: IllegalArgumentException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Unable to generate a secure URI for \"${file.name}\"."
+            )
+        } catch (e: SecurityException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Permission denied while sharing \"${file.name}\"."
+            )
+        } catch (e: Exception) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Could not share \"${file.name}\"."
+            )
+        }
+    }
+}

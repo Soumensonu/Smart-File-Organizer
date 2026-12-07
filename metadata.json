@@ -1,0 +1,6 @@
+{
+  "name": "Smart File Organizer",
+  "description": "An offline-first Android utility to safely organize files into category folders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
