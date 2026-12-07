@@ -4,13 +4,14 @@ import android.os.Environment
 import android.os.StatFs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -40,9 +40,6 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -68,13 +65,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
+import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
 import com.smartfileorganizer.data.organizer.MovedFileRecord
 import com.smartfileorganizer.data.organizer.OrganizationResult
 import com.smartfileorganizer.data.scanner.FileScannerRepository
@@ -164,7 +165,7 @@ fun getInitialCategories(
         name = "Images",
         extensionsHint = "JPG, PNG, WEBP, HEIC",
         icon = Icons.Default.Image,
-        accentColor = Color(0xFF2563EB),
+        accentColor = Color(0xFF3B82F6),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_IMAGES] ?: 0
     ),
     FileCategoryUiModel(
@@ -172,7 +173,7 @@ fun getInitialCategories(
         name = "Videos",
         extensionsHint = "MP4, MKV, MOV, AVI",
         icon = Icons.Default.VideoFile,
-        accentColor = Color(0xFFDC2626),
+        accentColor = Color(0xFFEF4444),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_VIDEOS] ?: 0
     ),
     FileCategoryUiModel(
@@ -180,7 +181,7 @@ fun getInitialCategories(
         name = "Audio",
         extensionsHint = "MP3, WAV, FLAC, M4A",
         icon = Icons.Default.AudioFile,
-        accentColor = Color(0xFF7C3AED),
+        accentColor = Color(0xFF8B5CF6),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_AUDIO] ?: 0
     ),
     FileCategoryUiModel(
@@ -188,7 +189,7 @@ fun getInitialCategories(
         name = "Documents",
         extensionsHint = "PDF, DOCX, XLSX, TXT",
         icon = Icons.Default.Description,
-        accentColor = Color(0xFF059669),
+        accentColor = Color(0xFF10B981),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_DOCUMENTS] ?: 0
     ),
     FileCategoryUiModel(
@@ -196,7 +197,7 @@ fun getInitialCategories(
         name = "APKs",
         extensionsHint = "APK, APKS, XAPK",
         icon = Icons.Default.Android,
-        accentColor = Color(0xFF16A34A),
+        accentColor = Color(0xFF22C55E),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_APKS] ?: 0
     ),
     FileCategoryUiModel(
@@ -204,7 +205,7 @@ fun getInitialCategories(
         name = "Archives",
         extensionsHint = "ZIP, RAR, 7Z, TAR",
         icon = Icons.Default.FolderZip,
-        accentColor = Color(0xFFD97706),
+        accentColor = Color(0xFFF59E0B),
         fileCount = countsByCategory[FileScannerRepository.CATEGORY_ARCHIVES] ?: 0
     )
 )
@@ -220,20 +221,13 @@ fun getCategoryUiModelById(categoryId: String, fileCount: Int = 0): FileCategory
             name = categoryId.replaceFirstChar { it.uppercase() },
             extensionsHint = "",
             icon = Icons.Default.Description,
-            accentColor = Color(0xFF2563EB),
+            accentColor = Color(0xFF3B82F6),
             fileCount = fileCount
         )
 }
 
 /**
- * Main Home Dashboard Screen for Smart File Organizer.
- * Displays:
- * - Top App Bar titled "Smart File Organizer" with Refresh button and scanning indicator
- * - Storage Overview Card using [StatFs]
- * - Conditional "Undo Last Organize (X files)" banner with confirmation dialog when lastMovedRecords is non-empty
- * - 2-Column Grid of File Categories with real-time scanned file counts
- * - "Find Duplicate Files" action card to detect SHA-256 identical files and reclaim storage
- * - Prominent "Scan & Organize Files" bottom action button
+ * Main 3D Elevated Home Dashboard Screen for Smart File Organizer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -272,10 +266,18 @@ fun HomeScreen(
             Column {
                 TopAppBar(
                     title = {
-                        Text(
-                            text = "Smart File Organizer",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column {
+                            Text(
+                                text = "Smart File Organizer",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Offline-First Storage Intelligence",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     },
                     actions = {
                         IconButton(
@@ -286,7 +288,7 @@ fun HomeScreen(
                             if (uiState.isScanning) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
+                                    strokeWidth = 2.2.dp,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             } else {
@@ -318,9 +320,9 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-                shadowElevation = 8.dp
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp
             ) {
                 Box(
                     modifier = Modifier
@@ -329,7 +331,7 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Button(
+                    ThreeDPrimaryButton(
                         onClick = {
                             if (onScanAndOrganizeClick != null) {
                                 onScanAndOrganizeClick()
@@ -342,16 +344,13 @@ fun HomeScreen(
                             }
                         },
                         enabled = !isUndoingOrganization,
+                        primaryColor = Color(0xFF3B82F6),
+                        secondaryColor = Color(0xFF4F46E5),
                         modifier = Modifier
                             .widthIn(max = 600.dp)
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("scan_and_organize_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
+                            .height(58.dp)
+                            .testTag("scan_and_organize_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesomeMotion,
@@ -362,7 +361,7 @@ fun HomeScreen(
                         Text(
                             text = "Scan & Organize Files",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -378,14 +377,14 @@ fun HomeScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
-                    .widthIn(max = 700.dp)
+                    .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .testTag("categories_grid"),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Storage Overview Card (Full width span)
+                // 3D Storage Overview Hero Card (Full width span)
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     StorageOverviewCard(
                         storageStats = uiState.storageStats,
@@ -418,26 +417,29 @@ fun HomeScreen(
                         Text(
                             text = "File Categories",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = if (uiState.isScanning) {
-                                "Scanning storage..."
-                            } else {
-                                "${uiState.totalScannedFiles} files found"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.isScanning) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = if (uiState.isScanning) {
+                                    "Scanning storage..."
+                                } else {
+                                    "${uiState.totalScannedFiles} files found"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 
-                // 2-Column Grid of File Categories
+                // 2-Column Grid of 3D File Category Cards
                 items(
                     items = categories,
                     key = { it.id }
@@ -449,17 +451,17 @@ fun HomeScreen(
                     )
                 }
 
-                // Smart Utilities Header & "Find Duplicate Files" Action Card (Full width span)
+                // Smart Utilities Header & 3D "Find Duplicate Files" Action Card (Full width span)
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
+                            .padding(top = 8.dp, bottom = 8.dp)
                     ) {
                         Text(
-                            text = "Smart Cleanup Utilities",
+                            text = "Storage Tools",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(10.dp))
@@ -489,13 +491,13 @@ fun HomeScreen(
             },
             title = {
                 Text(
-                    text = "Undo Last Organize?",
+                    text = "Undo Organization?",
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    text = "Are you sure you want to move ${lastMovedRecords.size} recently organized files from SmartOrganized back to their original directories?",
+                    text = "Move these ${lastMovedRecords.size} files back to their original folders?",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -513,7 +515,7 @@ fun HomeScreen(
                     },
                     modifier = Modifier.testTag("confirm_undo_organize_button")
                 ) {
-                    Text("Revert Files")
+                    Text("Undo")
                 }
             },
             dismissButton = {
@@ -529,7 +531,7 @@ fun HomeScreen(
 }
 
 /**
- * Banner card displayed on HomeScreen when [lastMovedRecords] is non-empty,
+ * 3D Elevated Banner card displayed on HomeScreen when [lastMovedRecords] is non-empty,
  * allowing the user to safely revert the most recent organization batch.
  */
 @Composable
@@ -539,15 +541,14 @@ fun UndoLastOrganizationBanner(
     onUndoClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("undo_last_organize_banner"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(20.dp),
+        accentTint = Color(0xFF8B5CF6),
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        elevation = 8.dp
     ) {
         Row(
             modifier = Modifier
@@ -560,24 +561,17 @@ fun UndoLastOrganizationBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                ThreeDIconOrb(
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    accentColor = Color(0xFF8B5CF6),
+                    orbSize = 44.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 14.dp
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "Recent Organization Batch",
+                        text = "Files Organized",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -585,7 +579,7 @@ fun UndoLastOrganizationBanner(
                     Text(
                         text = "$movedCount files moved to SmartOrganized",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
                     )
                 }
             }
@@ -595,7 +589,7 @@ fun UndoLastOrganizationBanner(
             FilledTonalButton(
                 onClick = onUndoClick,
                 enabled = !isUndoing,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("undo_last_organize_button")
             ) {
                 if (isUndoing) {
@@ -604,10 +598,10 @@ fun UndoLastOrganizationBanner(
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reverting...")
+                    Text("Undoing...")
                 } else {
                     Text(
-                        text = "Undo Last Organize ($movedCount files)",
+                        text = "Undo",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -618,24 +612,23 @@ fun UndoLastOrganizationBanner(
 }
 
 /**
- * Action Card on the HomeScreen that navigates to the Duplicate File Finder screen.
+ * 3D Elevated Action Card on the HomeScreen that navigates to the Duplicate File Finder screen.
  */
 @Composable
 fun FindDuplicatesActionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    val tealAccent = Color(0xFF06B6D4)
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
             .testTag("find_duplicate_files_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(22.dp),
+        accentTint = tealAccent,
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        elevation = 10.dp,
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier
@@ -648,50 +641,62 @@ fun FindDuplicatesActionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.tertiary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Find Duplicate Files",
-                        tint = MaterialTheme.colorScheme.onTertiary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                ThreeDIconOrb(
+                    icon = Icons.Default.ContentCopy,
+                    accentColor = tealAccent,
+                    orbSize = 50.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 16.dp,
+                    contentDescription = "Find Duplicate Files"
+                )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column {
                     Text(
                         text = "Find Duplicate Files",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Scan for 100% identical files using SHA-256 checksums and reclaim wasted space",
+                        text = "Find and remove duplicate copies to free up space",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "Open Duplicate Finder",
-                tint = MaterialTheme.colorScheme.onTertiaryContainer
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tealAccent.copy(alpha = 0.2f))
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.24f),
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Open Duplicate Finder",
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
 
 /**
- * Displays Total Storage, Used Storage, and Free Storage (in GB/MB) queried via [StatFs].
+ * 3D Elevated Hero Card displaying Total Storage, Used Storage, and Free Storage (in GB/MB)
+ * queried via [StatFs].
+ *
+ * Includes the layout fix ensuring the top-right total capacity badge (e.g. "225.88 GB")
+ * always renders on a single line without vertical wrapping.
  */
 @Composable
 fun StorageOverviewCard(
@@ -701,15 +706,15 @@ fun StorageOverviewCard(
     isScanning: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    val heroAccent = Color(0xFF3B82F6)
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("storage_overview_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(24.dp),
+        accentTint = heroAccent,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        elevation = 14.dp
     ) {
         Column(
             modifier = Modifier
@@ -718,122 +723,144 @@ fun StorageOverviewCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Storage,
-                            contentDescription = "Device Storage",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                // Left title & subtitle row gets Modifier.weight(1f) so it never squeezes the right badge
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ThreeDIconOrb(
+                        icon = Icons.Default.Storage,
+                        accentColor = heroAccent,
+                        orbSize = 48.dp,
+                        iconSize = 24.dp,
+                        cornerRadius = 15.dp,
+                        contentDescription = "Device Storage"
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             text = "Device Storage",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (isScanning) {
                                 "${storageStats.usedPercentage}% Used • Scanning..."
                             } else {
-                                "${storageStats.usedPercentage}% Used • $totalScannedFiles categorizable files (${FileScannerRepository.formatFileSize(totalScannedSizeBytes)})"
+                                "${storageStats.usedPercentage}% Used • $totalScannedFiles files found"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                Spacer(modifier = Modifier.width(12.dp))
+
+                // Top-right 3D capacity pill badge — strictly single-line (no vertical wrapping)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF4F46E5).copy(alpha = 0.28f),
+                                    heroAccent.copy(alpha = 0.28f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = StorageStatsProvider.formatStorageSize(storageStats.totalBytes),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            LinearProgressIndicator(
-                progress = { storageStats.usedFraction },
+            // 3D Glowing Gradient Progress Track
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                strokeCap = StrokeCap.Round
-            )
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.26f))
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(storageStats.usedFraction.coerceIn(0.03f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF4F46E5),
+                                    Color(0xFF3B82F6),
+                                    Color(0xFF06B6D4)
+                                )
+                            )
+                        )
+                )
+            }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
+            // 3 Recessed 3D Glass Metric Pods
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                StorageMetricColumn(
+                ThreeDMetricPod(
                     label = "Total Storage",
                     value = StorageStatsProvider.formatStorageSize(storageStats.totalBytes),
-                    alignment = Alignment.Start
+                    modifier = Modifier.weight(1f),
+                    valueColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
-                StorageMetricColumn(
+                ThreeDMetricPod(
                     label = "Used Storage",
                     value = StorageStatsProvider.formatStorageSize(storageStats.usedBytes),
-                    alignment = Alignment.CenterHorizontally
+                    modifier = Modifier.weight(1f),
+                    valueColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
-                StorageMetricColumn(
+                ThreeDMetricPod(
                     label = "Free Storage",
                     value = StorageStatsProvider.formatStorageSize(storageStats.freeBytes),
-                    alignment = Alignment.End
+                    modifier = Modifier.weight(1f),
+                    valueColor = Color(0xFF34D399)
                 )
             }
         }
     }
 }
 
-@Composable
-private fun StorageMetricColumn(
-    label: String,
-    value: String,
-    alignment: Alignment.Horizontal
-) {
-    Column(horizontalAlignment = alignment) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-    }
-}
-
 /**
- * Individual Category Card in the 2-column grid showing icon, category name,
- * supported formats hint, and dynamic file count (or scanning indicator).
+ * 3D Elevated Category Card in the 2-column grid showing a 3D icon orb, category name,
+ * supported formats hint, and sculpted file count pill badge.
  */
 @Composable
 fun FileCategoryCard(
@@ -842,17 +869,15 @@ fun FileCategoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
             .testTag("category_card_${category.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(22.dp),
+        accentTint = category.accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        elevation = 9.dp,
+        onClick = onClick
     ) {
         Column(
             modifier = Modifier
@@ -864,27 +889,28 @@ fun FileCategoryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(category.accentColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = category.icon,
-                        contentDescription = category.name,
-                        tint = category.accentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                ThreeDIconOrb(
+                    icon = category.icon,
+                    accentColor = category.accentColor,
+                    orbSize = 46.dp,
+                    iconSize = 23.dp,
+                    cornerRadius = 14.dp,
+                    contentDescription = category.name
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface
+                    shape = RoundedCornerShape(12.dp),
+                    color = category.accentColor.copy(alpha = 0.14f),
+                    modifier = Modifier.border(
+                        width = 1.dp,
+                        color = category.accentColor.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isScanning) {
@@ -898,25 +924,27 @@ fun FileCategoryCard(
                         Text(
                             text = "${category.fileCount} files",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = category.name,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
 
             Text(
                 text = category.extensionsHint,

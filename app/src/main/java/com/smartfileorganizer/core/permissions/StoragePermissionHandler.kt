@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,12 +34,9 @@ import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -54,6 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -64,6 +65,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
 
 /**
  * Utility object for checking and requesting storage access across Android versions.
@@ -241,7 +245,7 @@ fun StoragePermissionGate(
 }
 
 /**
- * User-friendly Permission Request screen explaining why storage access is needed to organize files.
+ * Modern 3D elevated Permission Request screen with natural, human-friendly copy.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -250,20 +254,38 @@ fun PermissionRequestScreen(
     onRequestMediaPermissionsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val backgroundBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(
+                Color(0xFF0B0F1A),
+                Color(0xFF11182B),
+                Color(0xFF0A0D16)
+            )
+        } else {
+            listOf(
+                Color(0xFFF3F6FC),
+                Color(0xFFE8EEFA),
+                Color(0xFFF8FAFF)
+            )
+        }
+    )
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag("permission_request_screen"),
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = "Smart File Organizer",
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.ExtraBold
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = Color.Transparent,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
@@ -272,47 +294,61 @@ fun PermissionRequestScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(brush = backgroundBrush)
                 .padding(innerPadding)
                 .navigationBarsPadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 540.dp)
+                    .widthIn(max = 520.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Hero 3D Orb with subtle radial ambient glow behind it
                 Box(
-                    modifier = Modifier
-                        .size(88.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(116.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderSpecial,
-                        contentDescription = "Storage Permission Icon",
-                        modifier = Modifier.size(44.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    Box(
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(CircleShape)
+                            .background(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.32f else 0.2f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    ThreeDIconOrb(
+                        icon = Icons.Default.FolderSpecial,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        orbSize = 84.dp,
+                        iconSize = 42.dp,
+                        cornerRadius = 26.dp,
+                        contentDescription = "Storage Permission Icon"
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
-                    text = "Storage Access Required",
+                    text = "Allow Storage Access",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Smart File Organizer needs permission to access your device storage so it can scan folders, categorize documents, media, APKs, and archives, and organize them neatly into structured folders.",
+                    text = "To find, preview, and organize your photos, videos, and documents, the app needs permission to access your files.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -320,12 +356,11 @@ fun PermissionRequestScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                Card(
+                ThreeDElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    )
+                    shape = RoundedCornerShape(24.dp),
+                    accentTint = MaterialTheme.colorScheme.primary,
+                    elevation = 12.dp
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -333,40 +368,45 @@ fun PermissionRequestScreen(
                     ) {
                         PermissionBenefitRow(
                             icon = Icons.Default.VerifiedUser,
-                            title = "Safe & Transparent Organization",
-                            description = "Files are only moved after you review and confirm the plan."
+                            accentColor = Color(0xFF10B981),
+                            title = "Review Before Moving",
+                            description = "Nothing is moved or deleted until you confirm."
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                         )
                         PermissionBenefitRow(
                             icon = Icons.Default.Lock,
-                            title = "100% Offline & Private",
-                            description = "All scanning and classification happens locally on your device."
+                            accentColor = Color(0xFF3B82F6),
+                            title = "Works Offline",
+                            description = "Your files stay on your phone and are never uploaded."
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                         )
                         PermissionBenefitRow(
                             icon = Icons.Default.Security,
-                            title = "Non-Destructive Operations",
-                            description = "Duplicate files are safely protected without silent overwrites."
+                            accentColor = Color(0xFF8B5CF6),
+                            title = "Safe File Handling",
+                            description = "Existing files are never overwritten."
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(28.dp))
 
-                Button(
+                ThreeDPrimaryButton(
                     onClick = onGrantAllFilesClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(56.dp)
                         .testTag("grant_storage_access_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Text(
-                        text = "Grant Storage Access",
+                        text = "Allow Storage Access",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -377,14 +417,21 @@ fun PermissionRequestScreen(
                         onClick = onRequestMediaPermissionsClick,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(52.dp)
                             .testTag("grant_media_permissions_button"),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(
+                            width = 1.2.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     ) {
                         Text(
-                            text = "Grant Media Permissions Only",
+                            text = "Allow Photos & Media Only",
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -396,33 +443,27 @@ fun PermissionRequestScreen(
 @Composable
 private fun PermissionBenefitRow(
     icon: ImageVector,
+    accentColor: Color,
     title: String,
     description: String
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
+        ThreeDIconOrb(
+            icon = icon,
+            accentColor = accentColor,
+            orbSize = 38.dp,
+            iconSize = 20.dp,
+            cornerRadius = 12.dp
+        )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))

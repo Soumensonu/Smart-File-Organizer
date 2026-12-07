@@ -178,4 +178,66 @@ object FileActionHelper {
             )
         }
     }
+
+    /**
+     * Shares multiple files at [filePaths] in a single batch using [Intent.ACTION_SEND_MULTIPLE] and [FileProvider].
+     */
+    fun shareMultipleFiles(context: Context, filePaths: List<String>): FileActionResult {
+        val existingFiles = filePaths.map { File(it) }.filter { it.exists() && it.isFile }
+        if (existingFiles.isEmpty()) {
+            return FileActionResult(
+                isSuccess = false,
+                errorMessage = "None of the selected files exist on storage."
+            )
+        }
+
+        if (existingFiles.size == 1) {
+            return shareFile(context, existingFiles.first().absolutePath)
+        }
+
+        return try {
+            val authority = "${context.packageName}.fileprovider"
+            val uris = ArrayList<android.net.Uri>(existingFiles.size)
+            val mimePrefixes = mutableSetOf<String>()
+
+            for (file in existingFiles) {
+                uris.add(FileProvider.getUriForFile(context, authority, file))
+                val mime = resolveMimeType(file.name)
+                mimePrefixes.add(mime.substringBefore('/', missingDelimiterValue = "*"))
+            }
+
+            val batchMimeType = if (mimePrefixes.size == 1 && mimePrefixes.first() != "*") {
+                "${mimePrefixes.first()}/*"
+            } else {
+                "*/*"
+            }
+
+            val sendMultipleIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = batchMimeType
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val chooserIntent = Intent.createChooser(
+                sendMultipleIntent,
+                "Share ${uris.size} Files"
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(chooserIntent)
+            FileActionResult(isSuccess = true)
+        } catch (e: ActivityNotFoundException) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "No installed app is available to share the selected files."
+            )
+        } catch (e: Exception) {
+            FileActionResult(
+                isSuccess = false,
+                errorMessage = "Could not share selected files."
+            )
+        }
+    }
 }
+

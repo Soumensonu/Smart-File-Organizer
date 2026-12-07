@@ -1,7 +1,6 @@
 package com.smartfileorganizer.feature.duplicates
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,8 +29,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,11 +55,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
+import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
 import com.smartfileorganizer.data.duplicates.DuplicateGroup
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
@@ -71,7 +72,7 @@ import com.smartfileorganizer.feature.home.getCategoryUiModelById
 import kotlinx.coroutines.launch
 
 /**
- * Duplicate File Cleaner Screen displaying:
+ * 3D Elevated Duplicate File Cleaner Screen displaying:
  * - Summary Card with total duplicate groups found and total recoverable space
  * - List of [DuplicateGroup] cards showing all identical copies with folder paths,
  *   keeping the oldest/first copy unchecked as "Keep Original" by default and pre-selecting
@@ -117,8 +118,8 @@ fun DuplicatesScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Duplicate File Finder",
-                        fontWeight = FontWeight.Bold
+                        text = "Duplicate Files",
+                        fontWeight = FontWeight.ExtraBold
                     )
                 },
                 navigationIcon = {
@@ -163,9 +164,9 @@ fun DuplicatesScreen(
         bottomBar = {
             if (uiState.duplicateGroups.isNotEmpty()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 8.dp
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 12.dp
                 ) {
                     Box(
                         modifier = Modifier
@@ -174,31 +175,28 @@ fun DuplicatesScreen(
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Button(
+                        ThreeDPrimaryButton(
                             onClick = { showDeleteConfirmationDialog = true },
                             enabled = uiState.selectedCount > 0 && !uiState.isDeletingDuplicates,
+                            primaryColor = Color(0xFFEF4444),
+                            secondaryColor = Color(0xFFDC2626),
                             modifier = Modifier
                                 .widthIn(max = 600.dp)
                                 .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("delete_selected_duplicates_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            )
+                                .height(58.dp)
+                                .testTag("delete_selected_duplicates_button")
                         ) {
                             if (uiState.isDeletingDuplicates) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = MaterialTheme.colorScheme.onError
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = "Deleting Duplicates...",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             } else {
                                 Icon(
@@ -210,7 +208,7 @@ fun DuplicatesScreen(
                                 Text(
                                     text = "Delete Selected Duplicates (${uiState.selectedCount} • ${FileScannerRepository.formatFileSize(uiState.selectedBytesToFree)})",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -237,14 +235,14 @@ fun DuplicatesScreen(
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Comparing file sizes & SHA-256 hashes...",
+                            text = "Scanning for duplicate files...",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Verifying 100% identical file contents",
+                            text = "This may take a moment",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -258,13 +256,13 @@ fun DuplicatesScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier
-                            .widthIn(max = 700.dp)
+                            .widthIn(max = 720.dp)
                             .fillMaxSize()
                             .testTag("duplicate_groups_list"),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Summary Card
+                        // 3D Summary Card
                         item {
                             DuplicatesSummaryCard(
                                 totalGroupsCount = uiState.duplicateGroups.size,
@@ -378,7 +376,7 @@ fun DuplicatesScreen(
 }
 
 /**
- * Summary Card displaying total duplicate groups found and total recoverable space (in MB/GB).
+ * 3D Elevated Summary Card displaying total duplicate groups found and total recoverable space.
  */
 @Composable
 fun DuplicatesSummaryCard(
@@ -388,15 +386,15 @@ fun DuplicatesSummaryCard(
     selectedBytes: Long,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    val tealAccent = Color(0xFF06B6D4)
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("duplicates_summary_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(24.dp),
+        accentTint = tealAccent,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        elevation = 12.dp
     ) {
         Column(
             modifier = Modifier
@@ -404,30 +402,23 @@ fun DuplicatesSummaryCard(
                 .padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                ThreeDIconOrb(
+                    icon = Icons.Default.ContentCopy,
+                    accentColor = tealAccent,
+                    orbSize = 48.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 15.dp
+                )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SHA-256 Verified Duplicates",
+                        text = "Duplicate Copies Found",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "Oldest copy in each group is unmarked as Keep Original",
+                        text = "One original copy is kept safe automatically",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                     )
@@ -438,60 +429,33 @@ fun DuplicatesSummaryCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Duplicate Groups",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "$totalGroupsCount groups",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Selected to Clean",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "$selectedCount files (${FileScannerRepository.formatFileSize(selectedBytes)})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Recoverable Space",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = FileScannerRepository.formatFileSize(totalRecoverableBytes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                ThreeDMetricPod(
+                    label = "Groups",
+                    value = "$totalGroupsCount groups",
+                    modifier = Modifier.weight(1f),
+                    valueColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                ThreeDMetricPod(
+                    label = "Selected ($selectedCount)",
+                    value = FileScannerRepository.formatFileSize(selectedBytes),
+                    modifier = Modifier.weight(1f),
+                    valueColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                ThreeDMetricPod(
+                    label = "Recoverable",
+                    value = FileScannerRepository.formatFileSize(totalRecoverableBytes),
+                    modifier = Modifier.weight(1f),
+                    valueColor = Color(0xFF34D399)
+                )
             }
         }
     }
 }
 
 /**
- * Displays a single [DuplicateGroup] card listing all identical copies with their folder paths,
- * marking index 0 as "Keep Original" when unchecked and warning if all copies are selected.
+ * 3D Elevated card displaying a single [DuplicateGroup] listing all identical copies.
  */
 @Composable
 fun DuplicateGroupCard(
@@ -506,15 +470,14 @@ fun DuplicateGroupCard(
     val categoryMeta = getCategoryUiModelById(firstFile?.categoryId ?: "documents")
     val allCopiesSelected = group.files.all { selectedIds.contains(it.id) }
 
-    Card(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("duplicate_group_card_$groupNumber"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(20.dp),
+        accentTint = categoryMeta.accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        elevation = 8.dp
     ) {
         Column(
             modifier = Modifier
@@ -530,20 +493,13 @@ fun DuplicateGroupCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(categoryMeta.accentColor.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = categoryMeta.icon,
-                            contentDescription = null,
-                            tint = categoryMeta.accentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    ThreeDIconOrb(
+                        icon = categoryMeta.icon,
+                        accentColor = categoryMeta.accentColor,
+                        orbSize = 42.dp,
+                        iconSize = 20.dp,
+                        cornerRadius = 12.dp
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
@@ -573,6 +529,8 @@ fun DuplicateGroupCard(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -756,27 +714,21 @@ private fun NoDuplicatesEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(92.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.DoneAll,
-                contentDescription = "No Duplicates Found",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(46.dp)
-            )
-        }
+        ThreeDIconOrb(
+            icon = Icons.Default.DoneAll,
+            accentColor = Color(0xFF10B981),
+            orbSize = 88.dp,
+            iconSize = 44.dp,
+            cornerRadius = 28.dp,
+            contentDescription = "No Duplicates Found"
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
             text = "No Duplicates Found!",
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
@@ -784,7 +736,7 @@ private fun NoDuplicatesEmptyState(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "Great news! No identical duplicate files were detected across your scanned storage.",
+            text = "No duplicate files found on your device.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -792,16 +744,17 @@ private fun NoDuplicatesEmptyState(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        Button(
+        ThreeDPrimaryButton(
             onClick = onBackToHomeClick,
-            shape = RoundedCornerShape(14.dp),
+            primaryColor = Color(0xFF10B981),
+            secondaryColor = Color(0xFF059669),
             modifier = Modifier
-                .height(48.dp)
+                .height(50.dp)
                 .testTag("duplicates_back_to_dashboard_button")
         ) {
             Text(
                 text = "Back to Dashboard",
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
         }
     }

@@ -102,4 +102,49 @@ class HomeViewModel(
             onResult(deleted)
         }
     }
+
+    /**
+     * Deletes a batch of [files] from device storage and updates the in-memory category map and totals.
+     * Invokes [onResult] with `(deletedCount, freedBytes)`.
+     */
+    fun deleteMultipleScannedFiles(
+        files: List<ScannedFile>,
+        onResult: (Int, Long) -> Unit = { _, _ -> }
+    ) {
+        if (files.isEmpty()) {
+            onResult(0, 0L)
+            return
+        }
+
+        viewModelScope.launch {
+            val deletedFileIds = mutableSetOf<String>()
+            var freedBytes = 0L
+
+            for (file in files) {
+                if (scannerRepository.deleteFile(file.path)) {
+                    deletedFileIds.add(file.id)
+                    freedBytes += file.sizeBytes
+                }
+            }
+
+            if (deletedFileIds.isNotEmpty()) {
+                _uiState.update { currentState ->
+                    val updatedMap = currentState.scannedFilesByCategory.mapValues { (_, list) ->
+                        list.filterNot { it.id in deletedFileIds }
+                    }
+
+                    val allRemainingFiles = updatedMap.values.flatten()
+                    currentState.copy(
+                        scannedFilesByCategory = updatedMap,
+                        totalScannedFiles = allRemainingFiles.size,
+                        totalScannedSizeBytes = allRemainingFiles.sumOf { it.sizeBytes },
+                        storageStats = StorageStatsProvider.getDeviceStorageStats()
+                    )
+                }
+            }
+
+            onResult(deletedFileIds.size, freedBytes)
+        }
+    }
 }
+

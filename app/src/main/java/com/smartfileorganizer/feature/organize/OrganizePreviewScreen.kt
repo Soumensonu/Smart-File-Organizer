@@ -1,8 +1,6 @@
 package com.smartfileorganizer.feature.organize
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,9 +27,6 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,13 +43,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
+import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
 import com.smartfileorganizer.data.organizer.FileOrganizerRepository
 import com.smartfileorganizer.data.organizer.OrganizationPlanItem
 import com.smartfileorganizer.data.organizer.OrganizationResult
@@ -64,7 +62,7 @@ import com.smartfileorganizer.feature.home.getCategoryUiModelById
 import java.io.File
 
 /**
- * Screen presenting the Organization Plan Preview for cluttered files in Root & Download.
+ * 3D Elevated Screen presenting the Organization Plan Preview for cluttered files in Root & Download.
  * Allows selecting/deselecting files, reviewing source -> destination folder paths,
  * and safely executing the non-destructive file move.
  */
@@ -100,7 +98,7 @@ fun OrganizePreviewScreen(
                 title = {
                     Text(
                         text = "Organization Preview",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                 },
                 navigationIcon = {
@@ -144,9 +142,9 @@ fun OrganizePreviewScreen(
         bottomBar = {
             if (uiState.planItems.isNotEmpty()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 8.dp
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 12.dp
                 ) {
                     Box(
                         modifier = Modifier
@@ -155,31 +153,28 @@ fun OrganizePreviewScreen(
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Button(
+                        ThreeDPrimaryButton(
                             onClick = { onConfirmOrganize(context) },
                             enabled = uiState.selectedItemsCount > 0 && !uiState.isOrganizing,
+                            primaryColor = Color(0xFF3B82F6),
+                            secondaryColor = Color(0xFF4F46E5),
                             modifier = Modifier
                                 .widthIn(max = 600.dp)
                                 .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("confirm_and_organize_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
+                                .height(58.dp)
+                                .testTag("confirm_and_organize_button")
                         ) {
                             if (uiState.isOrganizing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = "Organizing Files...",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             } else {
                                 Icon(
@@ -191,7 +186,7 @@ fun OrganizePreviewScreen(
                                 Text(
                                     text = "Confirm & Organize (${uiState.selectedItemsCount} files)",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -232,13 +227,13 @@ fun OrganizePreviewScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier
-                            .widthIn(max = 700.dp)
+                            .widthIn(max = 720.dp)
                             .fillMaxSize()
                             .testTag("organize_plan_list"),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Summary Header Card
+                        // 3D Summary Header Card
                         item {
                             OrganizationSummaryHeaderCard(
                                 selectedCount = uiState.selectedItemsCount,
@@ -258,7 +253,7 @@ fun OrganizePreviewScreen(
                                 Text(
                                     text = "Files to Organize",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
@@ -295,7 +290,7 @@ fun OrganizePreviewScreen(
 }
 
 /**
- * Summary Header Card showing total selected files count, total size to organize,
+ * 3D Elevated Summary Header Card showing total selected files count, total size to organize,
  * and target root folder (`Internal Storage/SmartOrganized/`).
  */
 @Composable
@@ -305,15 +300,15 @@ fun OrganizationSummaryHeaderCard(
     selectedSizeBytes: Long,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    val accent = Color(0xFF3B82F6)
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("organization_summary_header_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(24.dp),
+        accentTint = accent,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        elevation = 12.dp
     ) {
         Column(
             modifier = Modifier
@@ -321,22 +316,15 @@ fun OrganizationSummaryHeaderCard(
                 .padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderSpecial,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                ThreeDIconOrb(
+                    icon = Icons.Default.FolderSpecial,
+                    accentColor = accent,
+                    orbSize = 48.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 15.dp
+                )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Target Root Folder",
                         style = MaterialTheme.typography.labelMedium,
@@ -345,7 +333,7 @@ fun OrganizationSummaryHeaderCard(
                     Text(
                         text = "Internal Storage/${FileOrganizerRepository.ORGANIZED_ROOT_FOLDER_NAME}/",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
@@ -355,44 +343,27 @@ fun OrganizationSummaryHeaderCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Selected Files",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "$selectedCount / $totalCandidateCount files",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Total Size to Organize",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = FileScannerRepository.formatFileSize(selectedSizeBytes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
+                ThreeDMetricPod(
+                    label = "Selected Files",
+                    value = "$selectedCount / $totalCandidateCount files",
+                    modifier = Modifier.weight(1f),
+                    valueColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                ThreeDMetricPod(
+                    label = "Total Size to Organize",
+                    value = FileScannerRepository.formatFileSize(selectedSizeBytes),
+                    modifier = Modifier.weight(1f),
+                    valueColor = Color(0xFF34D399)
+                )
             }
         }
     }
 }
 
 /**
- * Individual row in the Organization Plan list showing Checkbox, File Name,
+ * 3D Elevated row in the Organization Plan list showing Checkbox, File Name,
  * Source Folder -> Destination Subfolder badge, and File Size.
  */
 @Composable
@@ -407,21 +378,17 @@ fun OrganizationPlanItemRow(
     val destFolderDisplay = "${FileOrganizerRepository.ORGANIZED_ROOT_FOLDER_NAME}/${item.targetCategoryName}"
     val isRenamedForConflict = item.destinationFileName != item.file.name
 
-    Card(
+    ThreeDElevatedCard(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onToggleSelection)
             .testTag("plan_item_row_${item.file.name}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (item.isSelected) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(18.dp),
+        accentTint = categoryMeta.accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        selectedBorderColor = if (item.isSelected) categoryMeta.accentColor else null,
+        elevation = if (item.isSelected) 8.dp else 3.dp,
+        enabled = enabled,
+        onClick = onToggleSelection
     ) {
         Row(
             modifier = Modifier
@@ -438,20 +405,13 @@ fun OrganizationPlanItemRow(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(categoryMeta.accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = categoryMeta.icon,
-                    contentDescription = null,
-                    tint = categoryMeta.accentColor,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            ThreeDIconOrb(
+                icon = categoryMeta.icon,
+                accentColor = categoryMeta.accentColor,
+                orbSize = 42.dp,
+                iconSize = 20.dp,
+                cornerRadius = 12.dp
+            )
 
             Spacer(modifier = Modifier.width(12.dp))
 
@@ -464,7 +424,7 @@ fun OrganizationPlanItemRow(
                     Text(
                         text = item.file.name,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -474,8 +434,10 @@ fun OrganizationPlanItemRow(
                     Text(
                         text = FileScannerRepository.formatFileSize(item.file.sizeBytes),
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -516,7 +478,7 @@ fun OrganizationPlanItemRow(
                 if (isRenamedForConflict) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Auto-renamed to \"${item.destinationFileName}\" to prevent overwrite",
+                        text = "Will be saved as \"${item.destinationFileName}\"",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -537,7 +499,7 @@ private fun resolveReadableSourceFolder(filePath: String): String {
 }
 
 /**
- * Clean Empty State displayed when no unorganized files are found in Root or Download.
+ * Clean 3D Empty State displayed when no unorganized files are found in Root or Download.
  */
 @Composable
 fun AllCleanEmptyState(
@@ -552,27 +514,21 @@ fun AllCleanEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(92.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.DoneAll,
-                contentDescription = "All Clean",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(46.dp)
-            )
-        }
+        ThreeDIconOrb(
+            icon = Icons.Default.DoneAll,
+            accentColor = Color(0xFF10B981),
+            orbSize = 88.dp,
+            iconSize = 44.dp,
+            cornerRadius = 28.dp,
+            contentDescription = "All Clean"
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
             text = "All Clean!",
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
@@ -580,7 +536,7 @@ fun AllCleanEmptyState(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "All Clean! No cluttered files found in Downloads or Root storage.",
+            text = "Everything looks neat! No messy files found in Downloads.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -588,16 +544,17 @@ fun AllCleanEmptyState(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        Button(
+        ThreeDPrimaryButton(
             onClick = onBackToHomeClick,
-            shape = RoundedCornerShape(14.dp),
+            primaryColor = Color(0xFF10B981),
+            secondaryColor = Color(0xFF059669),
             modifier = Modifier
-                .height(48.dp)
+                .height(50.dp)
                 .testTag("back_to_dashboard_button")
         ) {
             Text(
                 text = "Back to Dashboard",
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
         }
     }

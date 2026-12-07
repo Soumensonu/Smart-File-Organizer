@@ -197,5 +197,30 @@ class SmartFileOrganizerUnitTest {
         )
         assertEquals(listOf("beta_report.pdf", "zebra_report.pdf"), filtered.map { it.name })
     }
+
+    @Test
+    fun `MediaThumbnailLoader calculates power-of-two inSampleSize and formats durations`() {
+        assertEquals(1, com.smartfileorganizer.core.utils.MediaThumbnailLoader.calculateInSampleSize(300, 300, 320, 320))
+        assertEquals(4, com.smartfileorganizer.core.utils.MediaThumbnailLoader.calculateInSampleSize(4032, 3024, 512, 512))
+        assertEquals("01:25", com.smartfileorganizer.core.utils.MediaThumbnailLoader.formatDuration(85_000L))
+        assertEquals("1:02:05", com.smartfileorganizer.core.utils.MediaThumbnailLoader.formatDuration(3_725_000L))
+    }
+
+    @Test
+    fun `defaultViewModeForCategory defaults to GRID for images and videos and LIST for others`() {
+        assertEquals(
+            com.smartfileorganizer.feature.category.CategoryViewMode.GRID,
+            com.smartfileorganizer.feature.category.defaultViewModeForCategory(FileScannerRepository.CATEGORY_IMAGES)
+        )
+        assertEquals(
+            com.smartfileorganizer.feature.category.CategoryViewMode.GRID,
+            com.smartfileorganizer.feature.category.defaultViewModeForCategory(FileScannerRepository.CATEGORY_VIDEOS)
+        )
+        assertEquals(
+            com.smartfileorganizer.feature.category.CategoryViewMode.LIST,
+            com.smartfileorganizer.feature.category.defaultViewModeForCategory(FileScannerRepository.CATEGORY_DOCUMENTS)
+        )
+    }
 }
+
 

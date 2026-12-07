@@ -96,6 +96,9 @@ fun AppNavHost(
                 onBackClick = { navActions.navigateBack() },
                 onDeleteFile = { file, onResult ->
                     homeViewModel.deleteScannedFile(file, onResult)
+                },
+                onDeleteMultipleFiles = { filesToRemove, onBatchResult ->
+                    homeViewModel.deleteMultipleScannedFiles(filesToRemove, onBatchResult)
                 }
             )
         }
