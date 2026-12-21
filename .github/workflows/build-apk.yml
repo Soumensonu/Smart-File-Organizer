@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build & Release Android APK
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-debug-apk:
-    name: Assemble Debug APK & Publish Release
+  build-release-apk:
+    name: Assemble Release APK & Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -59,29 +59,29 @@ jobs:
 
           chmod +x ./gradlew
 
-      - name: Build Debug APK
+      - name: Build Optimized Release APK
         run: |
-          ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SmartFileOrganizer-debug.apk
+          ./gradlew assembleRelease --stacktrace
+          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK_FILE" app/build/outputs/apk/release/SmartFileOrganizer-release.apk
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: smart-file-organizer-debug-apk
-          path: app/build/outputs/apk/debug/SmartFileOrganizer-debug.apk
+          name: smart-file-organizer-release-apk
+          path: app/build/outputs/apk/release/SmartFileOrganizer-release.apk
           if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: "Smart File Organizer v1.0.${{ github.run_number }} (Debug APK)"
+          tag_name: v1.1.${{ github.run_number }}
+          name: "Smart File Organizer v1.1.${{ github.run_number }} (Release APK)"
           body: |
-            Automated Android Debug APK build from commit `${{ github.sha }}`.
-            Download **`SmartFileOrganizer-debug.apk`** below to install directly on your Android device.
+            Automated optimized Android Release APK build from commit `${{ github.sha }}`.
+            Download **`SmartFileOrganizer-release.apk`** below to install on your Android device.
           files: |
-            app/build/outputs/apk/debug/SmartFileOrganizer-debug.apk
-            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/SmartFileOrganizer-release.apk
           prerelease: false
           make_latest: true
         env:
