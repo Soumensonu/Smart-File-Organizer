@@ -16,8 +16,14 @@ android {
     applicationId = "com.aistudio.fileorganizer.sforgz"
     minSdk = 34
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = providers.gradleProperty("appVersionCode")
+      .map { it.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1 }
+      .orElse(1)
+      .get()
+    versionName = providers.gradleProperty("appVersionName")
+      .map { it.trim().removePrefix("v").removePrefix("V").ifBlank { "1.1.11" } }
+      .orElse("1.1.11")
+      .get()
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
