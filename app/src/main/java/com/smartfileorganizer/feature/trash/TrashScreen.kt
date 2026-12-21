@@ -343,7 +343,8 @@ fun TrashScreen(
 
                     items(
                         items = trashedFiles,
-                        key = { it.trashedId }
+                        key = { it.trashedId },
+                        contentType = { "trash_item" }
                     ) { entry ->
                         val isSelected = entry.trashedId in validSelectedIds
                         val categoryMeta = getCategoryUiModelById(entry.categoryId)

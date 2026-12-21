@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -266,7 +267,8 @@ fun OrganizePreviewScreen(
 
                         items(
                             items = uiState.planItems,
-                            key = { it.file.id }
+                            key = { it.file.id },
+                            contentType = { "plan_item" }
                         ) { planItem ->
                             OrganizationPlanItemRow(
                                 item = planItem,
@@ -373,9 +375,11 @@ fun OrganizationPlanItemRow(
     onToggleSelection: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categoryMeta = getCategoryUiModelById(item.file.categoryId)
-    val sourceFolderDisplay = resolveReadableSourceFolder(item.file.path)
-    val destFolderDisplay = "${FileOrganizerRepository.ORGANIZED_ROOT_FOLDER_NAME}/${item.targetCategoryName}"
+    val categoryMeta = remember(item.file.categoryId) { getCategoryUiModelById(item.file.categoryId) }
+    val sourceFolderDisplay = remember(item.file.path) { resolveReadableSourceFolder(item.file.path) }
+    val destFolderDisplay = remember(item.targetCategoryName) {
+        "${FileOrganizerRepository.ORGANIZED_ROOT_FOLDER_NAME}/${item.targetCategoryName}"
+    }
     val isRenamedForConflict = item.destinationFileName != item.file.name
 
     ThreeDElevatedCard(

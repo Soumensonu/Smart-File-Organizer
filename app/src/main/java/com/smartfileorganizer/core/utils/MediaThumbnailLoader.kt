@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -64,10 +66,27 @@ data class MediaPreviewMetadata(
  */
 object MediaThumbnailLoader {
 
-    private const val MAX_CACHE_ENTRIES = 140
+    // Dynamically allocate 1/8th of the available JVM heap (in KB), clamped safely between 8 MB and 64 MB
+    private val maxCacheSizeKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
+        .toInt()
+        .coerceIn(8 * 1024, 64 * 1024)
 
-    private val thumbnailCache = object : LruCache<String, ImageBitmap>(MAX_CACHE_ENTRIES) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = 1
+    private val thumbnailCache = object : LruCache<String, ImageBitmap>(maxCacheSizeKb) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            // 4 bytes per pixel for ARGB_8888, reported in kilobytes
+            return ((value.width.toLong() * value.height.toLong() * 4L) / 1024L)
+                .toInt()
+                .coerceAtLeast(1)
+        }
+    }
+
+    /**
+     * Evicts all cached thumbnails (useful under system memory pressure).
+     */
+    fun clearCache() {
+        synchronized(thumbnailCache) {
+            thumbnailCache.evictAll()
+        }
     }
 
     /**
@@ -137,6 +156,7 @@ object MediaThumbnailLoader {
         targetSizePx: Int = 320
     ): ImageBitmap? = withContext(Dispatchers.IO) {
         if (!isVisualMediaCategory(file.categoryId)) return@withContext null
+        currentCoroutineContext().ensureActive()
 
         val cacheKey = buildCacheKey(file, targetSizePx)
         synchronized(thumbnailCache) {
@@ -146,12 +166,14 @@ object MediaThumbnailLoader {
         val targetFile = File(file.path)
         if (!targetFile.exists() || !targetFile.isFile) return@withContext null
 
+        currentCoroutineContext().ensureActive()
         val bitmap: Bitmap? = when (file.categoryId) {
             FileScannerRepository.CATEGORY_IMAGES -> decodeOrientedBitmap(targetFile, targetSizePx)
             FileScannerRepository.CATEGORY_VIDEOS -> decodeVideoThumbnail(targetFile, targetSizePx)
             else -> null
         }
 
+        currentCoroutineContext().ensureActive()
         val imageBitmap = bitmap?.asImageBitmap()
         if (imageBitmap != null) {
             synchronized(thumbnailCache) {
@@ -169,6 +191,7 @@ object MediaThumbnailLoader {
         file: ScannedFile,
         maxDimensionPx: Int = 1920
     ): MediaPreviewMetadata = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         val targetFile = File(file.path)
         if (!targetFile.exists() || !targetFile.isFile) {
             return@withContext MediaPreviewMetadata()
@@ -323,11 +346,30 @@ object MediaThumbnailLoader {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
-            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val rawFrame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return null
+            scaleDownBitmapIfNeeded(rawFrame, clampedSize)
         } catch (_: Exception) {
             null
         } finally {
             runCatching { retriever.release() }
+        }
+    }
+
+    private fun scaleDownBitmapIfNeeded(bitmap: Bitmap, maxDimensionPx: Int): Bitmap {
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (maxSide <= maxDimensionPx) return bitmap
+        val ratio = maxDimensionPx.toFloat() / maxSide.toFloat()
+        val dstWidth = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val dstHeight = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return try {
+            val scaled = Bitmap.createScaledBitmap(bitmap, dstWidth, dstHeight, true)
+            if (scaled != bitmap) {
+                bitmap.recycle()
+            }
+            scaled
+        } catch (_: Exception) {
+            bitmap
         }
     }
 }

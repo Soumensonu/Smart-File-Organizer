@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -97,6 +98,7 @@ import com.smartfileorganizer.core.ui.components.FolderPickerDialog
 import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
 import com.smartfileorganizer.core.ui.components.RenameFileDialog
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.galleryDragSelect
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
@@ -216,6 +218,9 @@ fun CategoryFilesScreen(
     onMoveFileToTrash: ((ScannedFile, (Boolean) -> Unit) -> Unit)? = null,
     onMoveMultipleFilesToTrash: ((List<ScannedFile>, (Int, Long) -> Unit) -> Unit)? = null,
     onOpenTextEditor: ((String) -> Unit)? = null,
+    onOpenVideoPlayer: ((String) -> Unit)? = null,
+    onOpenAudioPlayer: ((startPath: String, playlist: List<String>) -> Unit)? = null,
+    onOpenPdfViewer: ((String) -> Unit)? = null,
     onRefreshScan: () -> Unit = {},
     fileOpsRepository: FileOperationsRepository = remember { FileOperationsRepository() },
     modifier: Modifier = Modifier
@@ -291,6 +296,47 @@ fun CategoryFilesScreen(
         selectedFilesList.sumOf { it.sizeBytes }
     }
 
+    val displayedAudioPaths = remember(displayedFiles) {
+        displayedFiles
+            .filter { FileOperationsRepository.isAudioFile(it.name) }
+            .map { it.path }
+    }
+
+    fun selectFileForDrag(fileId: String) {
+        if (fileId !in validSelectedIds) {
+            selectedFileIds = validSelectedIds + fileId
+        }
+        isMultiSelectMode = true
+    }
+
+    fun openFileSmart(file: ScannedFile) {
+        when {
+            FileOperationsRepository.isVideoFile(file.name) && onOpenVideoPlayer != null -> {
+                onOpenVideoPlayer(file.path)
+            }
+            isVisualMediaCategory -> {
+                previewFileId = file.id
+            }
+            FileOperationsRepository.isAudioFile(file.name) && onOpenAudioPlayer != null -> {
+                onOpenAudioPlayer(file.path, displayedAudioPaths.ifEmpty { listOf(file.path) })
+            }
+            FileOperationsRepository.isPdfFile(file.name) && onOpenPdfViewer != null -> {
+                onOpenPdfViewer(file.path)
+            }
+            FileOperationsRepository.isEditableTextFile(file.name) && onOpenTextEditor != null -> {
+                onOpenTextEditor(file.path)
+            }
+            else -> {
+                val result = FileActionHelper.openFile(context, file.path)
+                if (!result.isSuccess && result.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(result.errorMessage)
+                    }
+                }
+            }
+        }
+    }
+
     fun toggleFileSelection(fileId: String) {
         val nextSet = if (fileId in validSelectedIds) {
             validSelectedIds - fileId
@@ -302,6 +348,8 @@ fun CategoryFilesScreen(
             isMultiSelectMode = true
         }
     }
+
+    val gridState = rememberLazyGridState()
 
     Scaffold(
         modifier = modifier
@@ -367,8 +415,9 @@ fun CategoryFilesScreen(
                 actions = {
                     if (files.isNotEmpty()) {
                         if (isMultiSelectMode) {
-                            val allDisplayedSelected = displayedFiles.isNotEmpty() &&
-                                displayedFiles.all { it.id in validSelectedIds }
+                            val allDisplayedSelected = remember(displayedFiles, validSelectedIds) {
+                                displayedFiles.isNotEmpty() && displayedFiles.all { it.id in validSelectedIds }
+                            }
 
                             TextButton(
                                 onClick = {
@@ -508,9 +557,15 @@ fun CategoryFilesScreen(
                         )
                     } else if (viewMode == CategoryViewMode.GRID) {
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = 154.dp),
                             modifier = Modifier
                                 .fillMaxSize()
+                                .galleryDragSelect(
+                                    gridState = gridState,
+                                    keysDependency = displayedFiles,
+                                    onSelectKey = { hitId -> selectFileForDrag(hitId) }
+                                )
                                 .testTag("category_files_grid"),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
@@ -523,7 +578,8 @@ fun CategoryFilesScreen(
                         ) {
                             itemsIndexed(
                                 items = displayedFiles,
-                                key = { _, file -> file.id }
+                                key = { _, file -> file.id },
+                                contentType = { _, _ -> "file_grid_item" }
                             ) { _, file ->
                                 val isSelected = file.id in validSelectedIds
                                 ScannedFileGridCard(
@@ -533,23 +589,13 @@ fun CategoryFilesScreen(
                                     isMultiSelectMode = isMultiSelectMode,
                                     isSelected = isSelected,
                                     onCardClick = {
-                                        if (isVisualMediaCategory) {
-                                            previewFileId = file.id
-                                        } else if (isMultiSelectMode) {
+                                        if (isMultiSelectMode) {
                                             toggleFileSelection(file.id)
                                         } else {
-                                            val result = FileActionHelper.openFile(context, file.path)
-                                            if (!result.isSuccess && result.errorMessage != null) {
-                                                coroutineScope.launch {
-                                                    snackbarHostState.showSnackbar(result.errorMessage)
-                                                }
-                                            }
+                                            openFileSmart(file)
                                         }
                                     },
-                                    onLongClick = {
-                                        isMultiSelectMode = true
-                                        toggleFileSelection(file.id)
-                                    },
+                                    onLongClick = null,
                                     onToggleSelect = {
                                         toggleFileSelection(file.id)
                                     },
@@ -577,7 +623,8 @@ fun CategoryFilesScreen(
                         ) {
                             itemsIndexed(
                                 items = displayedFiles,
-                                key = { _, file -> file.id }
+                                key = { _, file -> file.id },
+                                contentType = { _, _ -> "file_list_item" }
                             ) { _, file ->
                                 val isSelected = file.id in validSelectedIds
                                 ScannedFileListItem(
@@ -588,17 +635,10 @@ fun CategoryFilesScreen(
                                     isSelected = isSelected,
                                     isVisualMedia = isVisualMediaCategory,
                                     onPrimaryClick = {
-                                        if (isVisualMediaCategory) {
-                                            previewFileId = file.id
-                                        } else if (isMultiSelectMode) {
+                                        if (isMultiSelectMode) {
                                             toggleFileSelection(file.id)
                                         } else {
-                                            val result = FileActionHelper.openFile(context, file.path)
-                                            if (!result.isSuccess && result.errorMessage != null) {
-                                                coroutineScope.launch {
-                                                    snackbarHostState.showSnackbar(result.errorMessage)
-                                                }
-                                            }
+                                            openFileSmart(file)
                                         }
                                     },
                                     onLongClick = {
@@ -649,10 +689,15 @@ fun CategoryFilesScreen(
                 toggleFileSelection(fileId)
             },
             onOpenExternally = { targetFile ->
-                val result = FileActionHelper.openFile(context, targetFile.path)
-                if (!result.isSuccess && result.errorMessage != null) {
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(result.errorMessage)
+                if (FileOperationsRepository.isVideoFile(targetFile.name) && onOpenVideoPlayer != null) {
+                    previewFileId = null
+                    onOpenVideoPlayer(targetFile.path)
+                } else {
+                    val result = FileActionHelper.openFile(context, targetFile.path)
+                    if (!result.isSuccess && result.errorMessage != null) {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(result.errorMessage)
+                        }
                     }
                 }
             },
@@ -1193,7 +1238,7 @@ private fun ScannedFileGridCard(
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     onCardClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
     onToggleSelect: () -> Unit,
     onMoreClick: () -> Unit,
     onDeleteClick: () -> Unit,

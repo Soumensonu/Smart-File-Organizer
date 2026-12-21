@@ -72,6 +72,24 @@ class NavigationActions(val navController: NavHostController) {
         }
     }
 
+    fun navigateToVideoPlayer(filePath: String) {
+        navController.navigate(AppRoute.videoPlayerRoute(filePath)) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToAudioPlayer(filePath: String) {
+        navController.navigate(AppRoute.audioPlayerRoute(filePath)) {
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToPdfViewer(filePath: String) {
+        navController.navigate(AppRoute.pdfViewerRoute(filePath)) {
+            launchSingleTop = true
+        }
+    }
+
     fun navigateBack() {
         navController.popBackStack()
     }

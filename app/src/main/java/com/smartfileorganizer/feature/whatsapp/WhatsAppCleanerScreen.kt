@@ -525,7 +525,8 @@ fun WhatsAppCleanerScreen(
 
                         items(
                             items = filteredItems,
-                            key = { it.scannedFile.id }
+                            key = { it.scannedFile.id },
+                            contentType = { "whatsapp_item" }
                         ) { item ->
                             val file = item.scannedFile
                             val isSelected = file.id in validSelectedIds

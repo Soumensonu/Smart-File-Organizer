@@ -17,12 +17,16 @@ import com.smartfileorganizer.core.permissions.StoragePermissionGate
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.feature.category.CategoryFilesScreen
 import com.smartfileorganizer.feature.cleaner.StorageCleanerScreen
+import com.smartfileorganizer.feature.document.DocumentViewerScreen
 import com.smartfileorganizer.feature.duplicates.DuplicatesScreen
 import com.smartfileorganizer.feature.duplicates.DuplicatesViewModel
 import com.smartfileorganizer.feature.editor.TextEditorScreen
 import com.smartfileorganizer.feature.explorer.StorageExplorerScreen
 import com.smartfileorganizer.feature.home.HomeScreen
 import com.smartfileorganizer.feature.home.HomeViewModel
+import com.smartfileorganizer.feature.media.AudioPlaybackService
+import com.smartfileorganizer.feature.media.InAppAudioPlayerScreen
+import com.smartfileorganizer.feature.media.InAppVideoPlayerScreen
 import com.smartfileorganizer.feature.organize.OrganizePreviewScreen
 import com.smartfileorganizer.feature.organize.OrganizeViewModel
 import com.smartfileorganizer.feature.trash.TrashScreen
@@ -128,6 +132,16 @@ fun AppNavHost(
                 onOpenTextEditor = { filePath ->
                     navActions.navigateToTextEditor(filePath)
                 },
+                onOpenVideoPlayer = { filePath ->
+                    navActions.navigateToVideoPlayer(filePath)
+                },
+                onOpenAudioPlayer = { startPath, playlist ->
+                    AudioPlaybackService.playPlaylist(context, playlist, startPath)
+                    navActions.navigateToAudioPlayer(startPath)
+                },
+                onOpenPdfViewer = { filePath ->
+                    navActions.navigateToPdfViewer(filePath)
+                },
                 onRefreshScan = {
                     homeViewModel.scanFiles()
                 }
@@ -211,6 +225,16 @@ fun AppNavHost(
                 onOpenTextEditor = { filePath ->
                     navActions.navigateToTextEditor(filePath)
                 },
+                onOpenVideoPlayer = { filePath ->
+                    navActions.navigateToVideoPlayer(filePath)
+                },
+                onOpenAudioPlayer = { startPath, playlist ->
+                    AudioPlaybackService.playPlaylist(context, playlist, startPath)
+                    navActions.navigateToAudioPlayer(startPath)
+                },
+                onOpenPdfViewer = { filePath ->
+                    navActions.navigateToPdfViewer(filePath)
+                },
                 onStorageMutated = {
                     homeViewModel.scanFiles()
                 },
@@ -270,6 +294,69 @@ fun AppNavHost(
                 onFileSaved = {
                     homeViewModel.scanFiles()
                 },
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(
+            route = AppRoute.VIDEO_PLAYER,
+            arguments = listOf(
+                navArgument(AppRoute.ARG_FILE_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { backStackEntry ->
+            val rawArg = backStackEntry.arguments?.getString(AppRoute.ARG_FILE_PATH).orEmpty()
+            val decodedPath = remember(rawArg) {
+                runCatching { URLDecoder.decode(rawArg, Charsets.UTF_8.name()) }.getOrDefault(rawArg)
+            }
+            InAppVideoPlayerScreen(
+                filePath = decodedPath,
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(
+            route = AppRoute.AUDIO_PLAYER,
+            arguments = listOf(
+                navArgument(AppRoute.ARG_FILE_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { backStackEntry ->
+            val rawArg = backStackEntry.arguments?.getString(AppRoute.ARG_FILE_PATH).orEmpty()
+            val decodedPath = remember(rawArg) {
+                runCatching { URLDecoder.decode(rawArg, Charsets.UTF_8.name()) }.getOrDefault(rawArg)
+            }
+            InAppAudioPlayerScreen(
+                filePath = decodedPath,
+                onBackClick = {
+                    navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(
+            route = AppRoute.PDF_VIEWER,
+            arguments = listOf(
+                navArgument(AppRoute.ARG_FILE_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { backStackEntry ->
+            val rawArg = backStackEntry.arguments?.getString(AppRoute.ARG_FILE_PATH).orEmpty()
+            val decodedPath = remember(rawArg) {
+                runCatching { URLDecoder.decode(rawArg, Charsets.UTF_8.name()) }.getOrDefault(rawArg)
+            }
+            DocumentViewerScreen(
+                filePath = decodedPath,
                 onBackClick = {
                     navActions.navigateBack()
                 }

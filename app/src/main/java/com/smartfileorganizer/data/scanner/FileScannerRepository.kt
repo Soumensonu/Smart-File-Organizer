@@ -2,6 +2,8 @@ package com.smartfileorganizer.data.scanner
 
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -85,14 +87,19 @@ class FileScannerRepository {
             }
         }
 
+        private val DATE_FORMATTER: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat {
+                return SimpleDateFormat("MMM dd, yyyy • hh:mm a", Locale.US)
+            }
+        }
+
         /**
          * Formats a unix epoch timestamp (in milliseconds) into a clean readable date string.
          */
         fun formatLastModifiedDate(timestampMillis: Long): String {
             if (timestampMillis <= 0L) return "Unknown date"
             return try {
-                val formatter = SimpleDateFormat("MMM dd, yyyy • hh:mm a", Locale.US)
-                formatter.format(Date(timestampMillis))
+                DATE_FORMATTER.get()?.format(Date(timestampMillis)) ?: "Unknown date"
             } catch (e: Exception) {
                 "Unknown date"
             }
@@ -125,6 +132,7 @@ class FileScannerRepository {
         directoryQueue.add(rootDir)
 
         while (directoryQueue.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             val currentDir = directoryQueue.removeFirst()
             val children = try {
                 currentDir.listFiles()
@@ -132,7 +140,11 @@ class FileScannerRepository {
                 null
             } ?: continue
 
-            for (child in children) {
+            for (i in children.indices) {
+                if ((i and 63) == 0) {
+                    currentCoroutineContext().ensureActive()
+                }
+                val child = children[i]
                 val name = child.name
                 // Skip hidden files and folders starting with '.'
                 if (name.startsWith(".")) continue

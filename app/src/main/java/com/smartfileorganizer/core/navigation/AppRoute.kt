@@ -19,11 +19,29 @@ object AppRoute {
     const val WHATSAPP_CLEANER = "whatsapp_cleaner"
     const val ARG_FILE_PATH = "path"
     const val TEXT_EDITOR = "text_editor?path={$ARG_FILE_PATH}"
+    const val VIDEO_PLAYER = "video_player?path={$ARG_FILE_PATH}"
+    const val AUDIO_PLAYER = "audio_player?path={$ARG_FILE_PATH}"
+    const val PDF_VIEWER = "pdf_viewer?path={$ARG_FILE_PATH}"
 
     fun categoryFilesRoute(categoryId: String): String = "category_files/$categoryId"
 
     fun textEditorRoute(filePath: String): String {
         val encoded = URLEncoder.encode(filePath, Charsets.UTF_8.name())
         return "text_editor?path=$encoded"
+    }
+
+    fun videoPlayerRoute(filePath: String): String {
+        val encoded = URLEncoder.encode(filePath, Charsets.UTF_8.name())
+        return "video_player?path=$encoded"
+    }
+
+    fun audioPlayerRoute(filePath: String): String {
+        val encoded = URLEncoder.encode(filePath, Charsets.UTF_8.name())
+        return "audio_player?path=$encoded"
+    }
+
+    fun pdfViewerRoute(filePath: String): String {
+        val encoded = URLEncoder.encode(filePath, Charsets.UTF_8.name())
+        return "pdf_viewer?path=$encoded"
     }
 }

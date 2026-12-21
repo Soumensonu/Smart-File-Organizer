@@ -451,7 +451,8 @@ fun StorageCleanerScreen(
 
                         items(
                             items = largeFiles,
-                            key = { it.id }
+                            key = { it.id },
+                            contentType = { "large_file" }
                         ) { file ->
                             val isSelected = file.id in validSelectedLargeIds
                             val categoryMeta = getCategoryUiModelById(file.categoryId)
@@ -585,7 +586,8 @@ fun StorageCleanerScreen(
                         ) {
                             items(
                                 items = emptyFolders,
-                                key = { it.absolutePath }
+                                key = { it.absolutePath },
+                                contentType = { "empty_folder" }
                             ) { folder ->
                                 ThreeDElevatedCard(
                                     modifier = Modifier

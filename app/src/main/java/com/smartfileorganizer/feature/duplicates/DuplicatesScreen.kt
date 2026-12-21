@@ -274,7 +274,8 @@ fun DuplicatesScreen(
 
                         itemsIndexed(
                             items = uiState.duplicateGroups,
-                            key = { _, group -> group.hash }
+                            key = { _, group -> group.hash },
+                            contentType = { _, _ -> "duplicate_group" }
                         ) { index, group ->
                             DuplicateGroupCard(
                                 groupNumber = index + 1,
@@ -467,8 +468,11 @@ fun DuplicateGroupCard(
     modifier: Modifier = Modifier
 ) {
     val firstFile = group.files.firstOrNull()
-    val categoryMeta = getCategoryUiModelById(firstFile?.categoryId ?: "documents")
-    val allCopiesSelected = group.files.all { selectedIds.contains(it.id) }
+    val categoryId = firstFile?.categoryId ?: "documents"
+    val categoryMeta = remember(categoryId) { getCategoryUiModelById(categoryId) }
+    val allCopiesSelected = remember(group.files, selectedIds) {
+        group.files.all { selectedIds.contains(it.id) }
+    }
 
     ThreeDElevatedCard(
         modifier = modifier

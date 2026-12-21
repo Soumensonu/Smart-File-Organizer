@@ -363,7 +363,8 @@ fun FolderPickerDialog(
                     } else {
                         items(
                             items = subfolders,
-                            key = { it.absolutePath }
+                            key = { it.absolutePath },
+                            contentType = { "subfolder_item" }
                         ) { folder ->
                             val isPinned = pinnedPaths.any {
                                 QuickMovePreferences.normalizePath(it) ==

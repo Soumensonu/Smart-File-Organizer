@@ -76,32 +76,33 @@ fun ThreeDElevatedCard(
         label = "three_d_card_scale"
     )
 
-    val topSurfaceColor = if (isDark) {
-        containerColor.copy(alpha = 0.88f)
-    } else {
-        Color.White
+    val topSurfaceColor = remember(isDark, containerColor) {
+        if (isDark) containerColor.copy(alpha = 0.88f) else Color.White
     }
-    val bottomSurfaceColor = if (isDark) {
-        containerColor.copy(alpha = 0.52f)
-    } else {
-        containerColor.copy(alpha = 0.42f)
+    val bottomSurfaceColor = remember(isDark, containerColor) {
+        if (isDark) containerColor.copy(alpha = 0.52f) else containerColor.copy(alpha = 0.42f)
+    }
+    val surfaceGradientBrush = remember(topSurfaceColor, bottomSurfaceColor) {
+        Brush.linearGradient(colors = listOf(topSurfaceColor, bottomSurfaceColor))
     }
 
-    val specularRimBrush = if (selectedBorderColor != null) {
-        Brush.verticalGradient(
-            colors = listOf(
-                selectedBorderColor,
-                selectedBorderColor.copy(alpha = 0.65f)
+    val specularRimBrush = remember(isDark, accentTint, selectedBorderColor) {
+        if (selectedBorderColor != null) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    selectedBorderColor,
+                    selectedBorderColor.copy(alpha = 0.65f)
+                )
             )
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                if (isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.95f),
-                accentTint.copy(alpha = if (isDark) 0.22f else 0.18f),
-                if (isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.06f)
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    if (isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.95f),
+                    accentTint.copy(alpha = if (isDark) 0.22f else 0.18f),
+                    if (isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.06f)
+                )
             )
-        )
+        }
     }
 
     val clickModifier = when {
@@ -148,15 +149,7 @@ fun ThreeDElevatedCard(
         color = Color.Transparent
     ) {
         Box(
-            modifier = Modifier
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            topSurfaceColor,
-                            bottomSurfaceColor
-                        )
-                    )
-                )
+            modifier = Modifier.background(brush = surfaceGradientBrush)
         ) {
             content()
         }
@@ -177,7 +170,23 @@ fun ThreeDIconOrb(
     cornerRadius: Dp = 15.dp,
     contentDescription: String? = null
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val fillBrush = remember(accentColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.95f),
+                accentColor.copy(alpha = 0.72f)
+            )
+        )
+    }
+    val borderBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.08f)
+            )
+        )
+    }
     Box(
         modifier = modifier
             .size(orbSize)
@@ -188,22 +197,10 @@ fun ThreeDIconOrb(
                 spotColor = accentColor.copy(alpha = 0.65f)
             )
             .clip(shape)
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.95f),
-                        accentColor.copy(alpha = 0.72f)
-                    )
-                )
-            )
+            .background(brush = fillBrush)
             .border(
                 width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.08f)
-                    )
-                ),
+                brush = borderBrush,
                 shape = shape
             ),
         contentAlignment = Alignment.Center
@@ -245,35 +242,30 @@ fun ThreeDPrimaryButton(
         label = "three_d_button_scale"
     )
 
-    val backgroundBrush = if (enabled) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                secondaryColor,
-                primaryColor
-            )
-        )
-    } else {
-        Brush.horizontalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.surfaceVariant,
-                MaterialTheme.colorScheme.surfaceVariant
-            )
-        )
+    val disabledSurface = MaterialTheme.colorScheme.surfaceVariant
+    val backgroundBrush = remember(enabled, primaryColor, secondaryColor, disabledSurface) {
+        if (enabled) {
+            Brush.horizontalGradient(colors = listOf(secondaryColor, primaryColor))
+        } else {
+            Brush.horizontalGradient(colors = listOf(disabledSurface, disabledSurface))
+        }
     }
 
-    val borderBrush = Brush.verticalGradient(
-        colors = if (enabled) {
-            listOf(
-                Color.White.copy(alpha = 0.5f),
-                Color.White.copy(alpha = 0.08f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.1f),
-                Color.Transparent
-            )
-        }
-    )
+    val borderBrush = remember(enabled) {
+        Brush.verticalGradient(
+            colors = if (enabled) {
+                listOf(
+                    Color.White.copy(alpha = 0.5f),
+                    Color.White.copy(alpha = 0.08f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.1f),
+                    Color.Transparent
+                )
+            }
+        )
+    }
 
     Surface(
         modifier = modifier
@@ -321,7 +313,7 @@ fun ThreeDMetricPod(
     valueColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val podShape = RoundedCornerShape(14.dp)
+    val podShape = remember { RoundedCornerShape(14.dp) }
 
     Box(
         modifier = modifier

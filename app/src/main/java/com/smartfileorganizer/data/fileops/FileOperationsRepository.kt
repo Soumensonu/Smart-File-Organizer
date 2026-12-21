@@ -1,6 +1,10 @@
 package com.smartfileorganizer.data.fileops
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.media.MediaScannerConnection
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.data.organizer.FileOrganizerRepository
@@ -511,6 +515,15 @@ class FileOperationsRepository {
         }
 
         val uniqueName = FileOrganizerRepository.resolveUniqueFileName(parentDir, normalizedName)
+        if (uniqueName.lowercase(Locale.ROOT).endsWith(".pdf")) {
+            return@withContext createPdfFile(
+                context = context,
+                parentDirPath = parentDirPath,
+                fileName = uniqueName,
+                content = initialContent
+            )
+        }
+
         val targetFile = File(parentDir, uniqueName)
 
         return@withContext try {
@@ -524,6 +537,156 @@ class FileOperationsRepository {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * Generates a real, multi-page A4 (`595 x 842` pt) PDF file using native Android [PdfDocument].
+     * Wraps long lines and paragraphs cleanly across pages and notifies [MediaScannerConnection].
+     */
+    suspend fun createPdfFile(
+        context: Context?,
+        parentDirPath: String,
+        fileName: String,
+        content: String
+    ): File? = withContext(Dispatchers.IO) {
+        val cleaned = fileName.trim()
+        if (cleaned.isEmpty() || cleaned.contains('/') || cleaned.contains('\\')) {
+            return@withContext null
+        }
+
+        val parentDir = File(parentDirPath)
+        if (!parentDir.exists() && !parentDir.mkdirs()) {
+            return@withContext null
+        }
+        if (!parentDir.isDirectory) {
+            return@withContext null
+        }
+
+        val normalizedPdfName = if (cleaned.lowercase(Locale.ROOT).endsWith(".pdf")) {
+            cleaned
+        } else {
+            val base = cleaned.substringBeforeLast('.').ifBlank { "Document" }
+            "$base.pdf"
+        }
+
+        val uniqueName = FileOrganizerRepository.resolveUniqueFileName(parentDir, normalizedPdfName)
+        val targetFile = File(parentDir, uniqueName)
+
+        val pageWidth = 595
+        val pageHeight = 842
+        val marginH = 44f
+        val marginTop = 52f
+        val marginBottom = 48f
+        val usableWidth = pageWidth - (marginH * 2f)
+        val lineHeight = 18f
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(20, 26, 40)
+            textSize = 18f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(36, 42, 56)
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+
+        val pdfDocument = PdfDocument()
+        return@withContext try {
+            val wrappedLines = wrapTextIntoLines(
+                text = content.ifEmpty { " " },
+                paint = bodyPaint,
+                maxWidth = usableWidth
+            )
+            var lineIdx = 0
+            var pageNumber = 1
+
+            do {
+                val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+                val page = pdfDocument.startPage(pageInfo)
+                val canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+
+                var y = marginTop
+                if (pageNumber == 1) {
+                    val heading = uniqueName.substringBeforeLast('.').ifBlank { "Document" }
+                    canvas.drawText(heading, marginH, y, titlePaint)
+                    y += 26f
+                }
+
+                while (lineIdx < wrappedLines.size && y <= (pageHeight - marginBottom)) {
+                    canvas.drawText(wrappedLines[lineIdx], marginH, y, bodyPaint)
+                    y += lineHeight
+                    lineIdx++
+                }
+
+                pdfDocument.finishPage(page)
+                pageNumber++
+            } while (lineIdx < wrappedLines.size)
+
+            FileOutputStream(targetFile).use { fos ->
+                pdfDocument.writeTo(fos)
+                fos.flush()
+            }
+
+            if (targetFile.exists() && targetFile.length() > 0L) {
+                scanPaths(context, listOf(targetFile.absolutePath))
+                targetFile
+            } else {
+                targetFile.delete()
+                null
+            }
+        } catch (e: Exception) {
+            if (targetFile.exists()) targetFile.delete()
+            null
+        } finally {
+            runCatching { pdfDocument.close() }
+        }
+    }
+
+    private fun wrapTextIntoLines(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val result = mutableListOf<String>()
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        for (paragraph in normalized.split('\n')) {
+            if (paragraph.isBlank()) {
+                result.add("")
+                continue
+            }
+            val words = paragraph.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            var currentLine = StringBuilder()
+            for (word in words) {
+                val candidate = if (currentLine.isEmpty()) word else "$currentLine $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    currentLine.clear()
+                    currentLine.append(candidate)
+                } else {
+                    if (currentLine.isNotEmpty()) {
+                        result.add(currentLine.toString())
+                        currentLine = StringBuilder()
+                    }
+                    // Handle single words wider than the line
+                    if (paint.measureText(word) <= maxWidth) {
+                        currentLine.append(word)
+                    } else {
+                        var chunk = StringBuilder()
+                        for (ch in word) {
+                            val nextChunk = chunk.toString() + ch
+                            if (paint.measureText(nextChunk) > maxWidth && chunk.isNotEmpty()) {
+                                result.add(chunk.toString())
+                                chunk = StringBuilder(ch.toString())
+                            } else {
+                                chunk.append(ch)
+                            }
+                        }
+                        currentLine = chunk
+                    }
+                }
+            }
+            if (currentLine.isNotEmpty()) {
+                result.add(currentLine.toString())
+            }
+        }
+        return if (result.isEmpty()) listOf("") else result
     }
 
     /**
@@ -565,12 +728,16 @@ class FileOperationsRepository {
 
     companion object {
         val EDITABLE_TEXT_EXTENSIONS = setOf(
-            "txt", "md", "csv", "json", "xml", "html", "htm", "log",
+            "txt", "md", "doc", "csv", "json", "xml", "html", "htm", "log",
             "kt", "kts", "java", "py", "js", "ts", "css", "yaml", "yml",
             "ini", "cfg", "conf", "properties", "sh", "sql", "gradle"
         )
 
-        val QUICK_CREATE_EXTENSIONS = listOf(".txt", ".md", ".csv", ".json", ".html")
+        val PDF_EXTENSIONS = setOf("pdf")
+        val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v")
+        val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "wma")
+
+        val QUICK_CREATE_EXTENSIONS = listOf(".txt", ".pdf", ".doc", ".md", ".csv", ".json", ".html")
 
         /**
          * Returns `true` if [fileNameOrPath] has a text or source-code file extension supported by the built-in editor.
@@ -581,6 +748,39 @@ class FileOperationsRepository {
                 .lowercase(Locale.ROOT)
                 .trim()
             return ext in EDITABLE_TEXT_EXTENSIONS
+        }
+
+        /**
+         * Returns `true` if [fileNameOrPath] is a PDF document supported by the built-in [PdfRenderer] viewer.
+         */
+        fun isPdfFile(fileNameOrPath: String): Boolean {
+            val ext = fileNameOrPath
+                .substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase(Locale.ROOT)
+                .trim()
+            return ext in PDF_EXTENSIONS
+        }
+
+        /**
+         * Returns `true` if [fileNameOrPath] is a video supported by the built-in native video player.
+         */
+        fun isVideoFile(fileNameOrPath: String): Boolean {
+            val ext = fileNameOrPath
+                .substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase(Locale.ROOT)
+                .trim()
+            return ext in VIDEO_EXTENSIONS
+        }
+
+        /**
+         * Returns `true` if [fileNameOrPath] is an audio track supported by the built-in native audio player.
+         */
+        fun isAudioFile(fileNameOrPath: String): Boolean {
+            val ext = fileNameOrPath
+                .substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase(Locale.ROOT)
+                .trim()
+            return ext in AUDIO_EXTENSIONS
         }
 
         /**

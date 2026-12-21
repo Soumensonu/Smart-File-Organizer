@@ -475,7 +475,8 @@ fun HomeScreen(
                 // 2-Column Grid of 3D File Category Cards
                 items(
                     items = categories,
-                    key = { it.id }
+                    key = { it.id },
+                    contentType = { "category_card" }
                 ) { category ->
                     FileCategoryCard(
                         category = category,

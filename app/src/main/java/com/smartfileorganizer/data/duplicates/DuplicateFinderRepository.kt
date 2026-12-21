@@ -2,6 +2,8 @@ package com.smartfileorganizer.data.duplicates
 
 import com.smartfileorganizer.data.scanner.ScannedFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -17,11 +19,16 @@ import java.security.MessageDigest
 class DuplicateFinderRepository {
 
     companion object {
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
         /**
-         * Computes the lowercase hexadecimal SHA-256 hash of [file] using a 64 KB stream buffer.
-         * Returns null if the file cannot be read or does not exist.
+         * Computes the lowercase hexadecimal SHA-256 hash of [file] using a 64 KB stream buffer
+         * and zero-allocation hex lookup. Returns null if the file cannot be read or does not exist.
          */
-        fun computeFileSha256(file: File): String? {
+        fun computeFileSha256(
+            file: File,
+            checkActive: () -> Unit = {}
+        ): String? {
             if (!file.exists() || !file.isFile || !file.canRead()) return null
             return try {
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -29,10 +36,20 @@ class DuplicateFinderRepository {
                     val buffer = ByteArray(64 * 1024)
                     var bytesRead: Int
                     while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                        checkActive()
                         digest.update(buffer, 0, bytesRead)
                     }
                 }
-                digest.digest().joinToString("") { "%02x".format(it) }
+                val hashBytes = digest.digest()
+                val chars = CharArray(hashBytes.size * 2)
+                for (i in hashBytes.indices) {
+                    val v = hashBytes[i].toInt() and 0xFF
+                    chars[i * 2] = HEX_CHARS[v ushr 4]
+                    chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+                }
+                String(chars)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -57,13 +74,16 @@ class DuplicateFinderRepository {
 
         val duplicateGroups = mutableListOf<DuplicateGroup>()
 
+        val ctx = currentCoroutineContext()
         // Step 2: For files sharing the exact same byte size, compute SHA-256 checksum
         for ((fileSizeBytes, sameSizeFiles) in sizeGroups) {
+            ctx.ensureActive()
             val filesByHash = mutableMapOf<String, MutableList<ScannedFile>>()
 
             for (scannedFile in sameSizeFiles) {
+                ctx.ensureActive()
                 val fileObj = File(scannedFile.path)
-                val sha256 = computeFileSha256(fileObj) ?: continue
+                val sha256 = computeFileSha256(fileObj) { ctx.ensureActive() } ?: continue
                 filesByHash.getOrPut(sha256) { mutableListOf() }.add(scannedFile)
             }
 

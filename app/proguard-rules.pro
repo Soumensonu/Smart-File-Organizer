@@ -1,21 +1,26 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# ProGuard / R8 optimization rules for Smart File Organizer
+# Keeps essential runtime entry points while stripping unused code & icons
+# (especially from androidx.compose.material:material-icons-extended).
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Application, MainActivity, and AudioPlaybackService entry points
+-keep class com.smartfileorganizer.SmartFileOrganizerApp { *; }
+-keep class com.smartfileorganizer.MainActivity { *; }
+-keep class com.smartfileorganizer.feature.media.AudioPlaybackService { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep AndroidX FileProvider
+-keep class androidx.core.content.FileProvider { *; }
+
+# Suppress optional annotation warnings without blocking icon/code shrinking
+-dontwarn kotlinx.coroutines.**
+-dontwarn org.jetbrains.annotations.**
+-dontwarn android.graphics.pdf.**
+-dontwarn android.media.session.**
+
+# Strip verbose and debug logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
