@@ -804,10 +804,14 @@ fun CategoryFilesScreen(
 
     folderPickerTarget?.let { (mode, targetFiles) ->
         val startFolder = File(targetFiles.first().path).parentFile?.absolutePath
+        val quickMovePrefs = remember(context) {
+            com.smartfileorganizer.data.preferences.QuickMovePreferences(context)
+        }
         FolderPickerDialog(
             mode = mode,
             itemCount = targetFiles.size,
             initialDirectoryPath = startFolder,
+            quickMovePreferences = quickMovePrefs,
             onConfirmDestination = { destDir ->
                 folderPickerTarget = null
                 coroutineScope.launch {

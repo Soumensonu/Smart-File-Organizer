@@ -22,9 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -48,11 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.smartfileorganizer.data.preferences.QuickMoveDestination
+import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -81,17 +87,27 @@ enum class FolderPickerActionMode(
 
 /**
  * Interactive folder browser dialog starting at [Environment.getExternalStorageDirectory] ("Internal Storage")
- * with breadcrumb / Up navigation, a "New Folder" creation button, and a dynamic action button
- * ("Copy Here", "Move Here", or "Extract Here").
+ * with:
+ * - Prominent 3D **Quick Destinations** section at the top during Move and Copy actions (pinned folders + direct subfolders)
+ *   for instant one-tap moving/copying.
+ * - Pin/Star toggles on both the active folder bar and individual folder rows.
+ * - Breadcrumb / Up navigation, a "New Folder" creation button, and a dynamic action button
+ *   ("Copy Here", "Move Here", or "Extract Here").
  */
 @Composable
 fun FolderPickerDialog(
     mode: FolderPickerActionMode,
     itemCount: Int = 1,
     initialDirectoryPath: String? = null,
+    quickMovePreferences: QuickMovePreferences? = null,
     onConfirmDestination: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val resolvedQuickMovePrefs = remember(context, quickMovePreferences) {
+        quickMovePreferences ?: QuickMovePreferences(context)
+    }
+
     val rootDir = remember {
         runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
             ?: File("/storage/emulated/0")
@@ -110,10 +126,18 @@ fun FolderPickerDialog(
     }
 
     var subfolders by remember { mutableStateOf<List<File>>(emptyList()) }
+    var pinnedPaths by remember { mutableStateOf(resolvedQuickMovePrefs.getPinnedFolders()) }
+    var quickDestinations by remember { mutableStateOf<List<QuickMoveDestination>>(emptyList()) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderNameInput by remember { mutableStateOf("") }
     var createFolderError by remember { mutableStateOf<String?>(null) }
+
+    val showQuickDestinations = mode == FolderPickerActionMode.MOVE || mode == FolderPickerActionMode.COPY
+    val isCurrentPinned = remember(currentDirPath, pinnedPaths) {
+        val normalizedCurrent = QuickMovePreferences.normalizePath(currentDirPath)
+        pinnedPaths.any { QuickMovePreferences.normalizePath(it) == normalizedCurrent }
+    }
 
     LaunchedEffect(currentDirPath, refreshTrigger) {
         subfolders = withContext(Dispatchers.IO) {
@@ -125,6 +149,14 @@ fun FolderPickerDialog(
         }
     }
 
+    LaunchedEffect(pinnedPaths, refreshTrigger, showQuickDestinations) {
+        if (showQuickDestinations) {
+            quickDestinations = withContext(Dispatchers.IO) {
+                QuickMovePreferences.resolveQuickMoveDestinations(pinnedPaths, includeMissing = false)
+            }
+        }
+    }
+
     val isAtRoot = currentDirPath == rootPath || !currentDirPath.startsWith(rootPath)
     val readableBreadcrumb = remember(currentDirPath, rootPath) {
         if (currentDirPath == rootPath) {
@@ -133,6 +165,8 @@ fun FolderPickerDialog(
             "Internal Storage" + currentDirPath.removePrefix(rootPath).replace("/", " › ")
         }
     }
+
+    val starAmber = Color(0xFFF59E0B)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -193,9 +227,40 @@ fun FolderPickerDialog(
                     }
                 }
 
+                // Prominent Quick Destinations Section (Move / Copy modes)
+                if (showQuickDestinations) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    QuickDestinationsSection(
+                        mode = mode,
+                        destinations = quickDestinations,
+                        onInstantSelect = { targetPath -> onConfirmDestination(targetPath) },
+                        onUnpinFolder = { targetPath ->
+                            resolvedQuickMovePrefs.unpinFolder(targetPath)
+                            pinnedPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                        }
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Current Path Breadcrumb & Up Navigation Bar
+                // Browse All Folders Header
+                if (showQuickDestinations) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Browse All Folders",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Current Path Breadcrumb, Up Navigation & Pin Toggle Bar
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -204,7 +269,7 @@ fun FolderPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!isAtRoot) {
@@ -217,9 +282,7 @@ fun FolderPickerDialog(
                                         rootPath
                                     }
                                 },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("folder_picker_up_button")
+                                modifier = Modifier.testTag("folder_picker_up_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -227,6 +290,7 @@ fun FolderPickerDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        } else {
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
@@ -250,16 +314,34 @@ fun FolderPickerDialog(
                                 maxLines = 1
                             )
                         }
+
+                        // Pin / Unpin current folder toggle
+                        if (showQuickDestinations) {
+                            IconButton(
+                                onClick = {
+                                    resolvedQuickMovePrefs.togglePinFolder(currentDirPath)
+                                    pinnedPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                                },
+                                modifier = Modifier.testTag("folder_picker_pin_current_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentPinned) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = if (isCurrentPinned) "Unpin folder" else "Pin folder to Quick Destinations",
+                                    tint = if (isCurrentPinned) starAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Subfolders List
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 300.dp)
+                        .heightIn(min = 140.dp, max = if (showQuickDestinations && quickDestinations.isNotEmpty()) 230.dp else 300.dp)
                         .testTag("folder_picker_list"),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -268,7 +350,7 @@ fun FolderPickerDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 40.dp),
+                                    .padding(vertical = 32.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -283,6 +365,10 @@ fun FolderPickerDialog(
                             items = subfolders,
                             key = { it.absolutePath }
                         ) { folder ->
+                            val isPinned = pinnedPaths.any {
+                                QuickMovePreferences.normalizePath(it) ==
+                                    QuickMovePreferences.normalizePath(folder.absolutePath)
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -295,14 +381,14 @@ fun FolderPickerDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Folder,
                                         contentDescription = null,
-                                        tint = Color(0xFFF59E0B),
-                                        modifier = Modifier.size(24.dp)
+                                        tint = starAmber,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
@@ -314,11 +400,29 @@ fun FolderPickerDialog(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (showQuickDestinations) {
+                                        IconButton(
+                                            onClick = {
+                                                resolvedQuickMovePrefs.togglePinFolder(folder.absolutePath)
+                                                pinnedPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                                            },
+                                            modifier = Modifier.testTag("folder_picker_pin_item_${folder.name}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = if (isPinned) "Unpin ${folder.name}" else "Pin ${folder.name}",
+                                                tint = if (isPinned) starAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         contentDescription = "Open folder",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(20.dp)
                                     )
                                 }
                             }
@@ -424,5 +528,185 @@ fun FolderPickerDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun QuickDestinationsSection(
+    mode: FolderPickerActionMode,
+    destinations: List<QuickMoveDestination>,
+    onInstantSelect: (String) -> Unit,
+    onUnpinFolder: (String) -> Unit
+) {
+    val starAmber = Color(0xFFF59E0B)
+    val actionVerb = if (mode == FolderPickerActionMode.MOVE) "Move" else "Copy"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_destinations_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Bolt,
+                contentDescription = null,
+                tint = starAmber,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Quick Destinations",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (destinations.isNotEmpty()) {
+                Text(
+                    text = "Tap to $actionVerb",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (destinations.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.StarBorder,
+                        contentDescription = null,
+                        tint = starAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Tap the star on any folder to pin it for one-tap ${actionVerb.lowercase(Locale.ROOT)}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 160.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val visibleDestinations = destinations.take(4)
+                visibleDestinations.forEach { dest ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThreeDElevatedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_destination_card_${dest.name}"),
+                            shape = RoundedCornerShape(14.dp),
+                            accentTint = starAmber,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            elevation = 6.dp,
+                            onClick = { onInstantSelect(dest.path) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ThreeDIconOrb(
+                                    icon = Icons.Default.Folder,
+                                    accentColor = starAmber,
+                                    orbSize = 34.dp,
+                                    iconSize = 18.dp,
+                                    cornerRadius = 10.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dest.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$actionVerb here instantly",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onUnpinFolder(dest.path) },
+                                    modifier = Modifier.testTag("quick_destination_unpin_${dest.name}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Unpin ${dest.name}",
+                                        tint = starAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Direct subfolder quick chips for instant one-tap move/copy
+                        if (dest.subfolders.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                dest.subfolders.take(8).forEach { sub ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        tonalElevation = 3.dp,
+                                        modifier = Modifier
+                                            .heightIn(min = 38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onInstantSelect(sub.absolutePath) }
+                                            .testTag("quick_destination_subfolder_${sub.name}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Folder,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = sub.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

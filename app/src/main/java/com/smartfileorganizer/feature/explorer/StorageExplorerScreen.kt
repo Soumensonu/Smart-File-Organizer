@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +85,7 @@ import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
+import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
 import com.smartfileorganizer.data.trash.TrashRepository
@@ -118,12 +121,17 @@ data class StorageDirectoryEntry(
 fun StorageExplorerScreen(
     fileOpsRepository: FileOperationsRepository = remember { FileOperationsRepository() },
     trashRepository: TrashRepository = remember { TrashRepository() },
+    quickMovePreferences: QuickMovePreferences? = null,
     onOpenTextEditor: (String) -> Unit = {},
     onStorageMutated: () -> Unit = {},
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val resolvedQuickMovePrefs = remember(context, quickMovePreferences) {
+        quickMovePreferences ?: QuickMovePreferences(context)
+    }
+    var pinnedFolderPaths by remember { mutableStateOf(resolvedQuickMovePrefs.getPinnedFolders()) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -276,6 +284,34 @@ fun StorageExplorerScreen(
                     }
                 },
                 actions = {
+                    val isCurrentPinned = pinnedFolderPaths.any {
+                        QuickMovePreferences.normalizePath(it) ==
+                            QuickMovePreferences.normalizePath(currentDirPath)
+                    }
+                    IconButton(
+                        onClick = {
+                            val nowPinned = resolvedQuickMovePrefs.togglePinFolder(currentDirPath)
+                            pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                            val folderLabel = if (isAtRoot) "Internal Storage" else File(currentDirPath).name
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (nowPinned) {
+                                        "Pinned \"$folderLabel\" to Quick Destinations"
+                                    } else {
+                                        "Removed \"$folderLabel\" from Quick Destinations"
+                                    }
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("explorer_pin_current_folder_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isCurrentPinned) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (isCurrentPinned) "Unpin current folder" else "Pin current folder",
+                            tint = if (isCurrentPinned) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     Box {
                         FilledTonalIconButton(
                             onClick = { showNewItemMenu = true },
@@ -428,8 +464,30 @@ fun StorageExplorerScreen(
                             items = entries,
                             key = { it.path }
                         ) { entry ->
+                            val isEntryPinned = entry.isDirectory && pinnedFolderPaths.any {
+                                QuickMovePreferences.normalizePath(it) ==
+                                    QuickMovePreferences.normalizePath(entry.path)
+                            }
                             ExplorerEntryRow(
                                 entry = entry,
+                                isPinnedFolder = isEntryPinned,
+                                onTogglePinFolder = if (entry.isDirectory) {
+                                    {
+                                        val nowPinned = resolvedQuickMovePrefs.togglePinFolder(entry.path)
+                                        pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                if (nowPinned) {
+                                                    "Pinned \"${entry.name}\" to Quick Destinations"
+                                                } else {
+                                                    "Removed \"${entry.name}\" from Quick Destinations"
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                                 onPrimaryClick = {
                                     if (entry.isDirectory) {
                                         currentDirPath = entry.path
@@ -612,8 +670,10 @@ fun StorageExplorerScreen(
             mode = mode,
             itemCount = 1,
             initialDirectoryPath = currentDirPath,
+            quickMovePreferences = resolvedQuickMovePrefs,
             onConfirmDestination = { destFolder ->
                 folderPickerState = null
+                pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
                 coroutineScope.launch {
                     val res = when (mode) {
                         FolderPickerActionMode.COPY ->
@@ -630,7 +690,10 @@ fun StorageExplorerScreen(
                     snackbarHostState.showSnackbar(res.message)
                 }
             },
-            onDismiss = { folderPickerState = null }
+            onDismiss = {
+                pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
+                folderPickerState = null
+            }
         )
     }
 
@@ -758,6 +821,8 @@ fun StorageExplorerScreen(
 @Composable
 private fun ExplorerEntryRow(
     entry: StorageDirectoryEntry,
+    isPinnedFolder: Boolean = false,
+    onTogglePinFolder: (() -> Unit)? = null,
     onPrimaryClick: () -> Unit,
     onMoreClick: () -> Unit
 ) {
@@ -840,6 +905,19 @@ private fun ExplorerEntryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (entry.isDirectory && onTogglePinFolder != null) {
+                IconButton(
+                    onClick = onTogglePinFolder,
+                    modifier = Modifier.testTag("explorer_pin_folder_${entry.name}")
+                ) {
+                    Icon(
+                        imageVector = if (isPinnedFolder) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = if (isPinnedFolder) "Unpin ${entry.name}" else "Pin ${entry.name}",
+                        tint = if (isPinnedFolder) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             IconButton(

@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,9 +65,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,14 +77,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
 import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
 import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
+import com.smartfileorganizer.core.update.AppUpdateChecker
+import com.smartfileorganizer.core.update.InstallLaunchResult
+import com.smartfileorganizer.core.update.UpdateInfo
 import com.smartfileorganizer.data.organizer.MovedFileRecord
 import com.smartfileorganizer.data.organizer.OrganizationResult
 import com.smartfileorganizer.data.scanner.FileScannerRepository
@@ -251,8 +261,23 @@ fun HomeScreen(
     onUndoLastOrganization: (((OrganizationResult) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var hasCheckedForUpdates by rememberSaveable { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableFloatStateOf(0f) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         onInitialLoad()
+        if (!hasCheckedForUpdates) {
+            hasCheckedForUpdates = true
+            val currentVersion = AppUpdateChecker.getCurrentAppVersionName(context)
+            val foundUpdate = AppUpdateChecker.checkForUpdate(currentVersion)
+            if (foundUpdate != null) {
+                availableUpdate = foundUpdate
+            }
+        }
     }
 
     val countsByCategory = remember(uiState.scannedFilesByCategory) {
@@ -580,6 +605,221 @@ fun HomeScreen(
                 }
             }
         )
+    }
+
+    // 3D Update Available Dialog (triggered automatically when GitHub Releases has a newer APK)
+    availableUpdate?.let { update ->
+        UpdateAvailableDialog(
+            updateInfo = update,
+            isDownloading = isDownloadingUpdate,
+            downloadProgress = updateDownloadProgress,
+            statusMessage = updateStatusMessage,
+            onUpdateNow = {
+                if (isDownloadingUpdate) return@UpdateAvailableDialog
+                isDownloadingUpdate = true
+                updateDownloadProgress = 0f
+                updateStatusMessage = null
+                coroutineScope.launch {
+                    val apkFile = AppUpdateChecker.downloadApk(
+                        context = context,
+                        updateInfo = update,
+                        onProgress = { progress ->
+                            updateDownloadProgress = progress
+                        }
+                    )
+                    isDownloadingUpdate = false
+                    if (apkFile == null) {
+                        updateStatusMessage = "Download failed. Check your connection and try again."
+                    } else {
+                        when (AppUpdateChecker.launchApkInstaller(context, apkFile)) {
+                            InstallLaunchResult.LAUNCHED -> {
+                                availableUpdate = null
+                            }
+                            InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
+                                updateStatusMessage = "Allow app installs in Settings, then tap Update Now again."
+                            }
+                            InstallLaunchResult.FAILED -> {
+                                updateStatusMessage = "Unable to open the installer. Please try again."
+                            }
+                        }
+                    }
+                }
+            },
+            onLater = {
+                if (!isDownloadingUpdate) {
+                    availableUpdate = null
+                    updateStatusMessage = null
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Sleek 3D-themed dialog informing the user of a newer GitHub Release APK.
+ */
+@Composable
+fun UpdateAvailableDialog(
+    updateInfo: UpdateInfo,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    statusMessage: String?,
+    onUpdateNow: () -> Unit,
+    onLater: () -> Unit
+) {
+    val accentEmerald = Color(0xFF10B981)
+    Dialog(onDismissRequest = { if (!isDownloading) onLater() }) {
+        ThreeDElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("update_available_dialog"),
+            shape = RoundedCornerShape(26.dp),
+            accentTint = accentEmerald,
+            containerColor = MaterialTheme.colorScheme.surface,
+            elevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ThreeDIconOrb(
+                        icon = Icons.Default.SystemUpdate,
+                        accentColor = accentEmerald,
+                        orbSize = 52.dp,
+                        iconSize = 26.dp,
+                        cornerRadius = 16.dp,
+                        contentDescription = "Update Available"
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Update Available (v${updateInfo.latestVersion})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "A newer version is ready to install",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Release notes recessed pod
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = "What's new",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = updateInfo.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("update_release_notes_text")
+                        )
+                    }
+                }
+
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Downloading update...",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${(downloadProgress * 100f).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accentEmerald
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .testTag("update_download_progress_bar"),
+                            color = accentEmerald,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    }
+                }
+
+                if (statusMessage != null) {
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onLater,
+                        enabled = !isDownloading,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("update_later_button")
+                    ) {
+                        Text(
+                            text = "Later",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    ThreeDPrimaryButton(
+                        onClick = onUpdateNow,
+                        enabled = !isDownloading,
+                        primaryColor = accentEmerald,
+                        secondaryColor = Color(0xFF059669),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(48.dp)
+                            .testTag("update_now_button")
+                    ) {
+                        Text(
+                            text = if (isDownloading) "Downloading..." else "Update Now",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
