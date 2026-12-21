@@ -35,6 +35,18 @@ jobs:
 
       - name: Prepare Keystore, Secrets (.env) & Gradle Wrapper
         run: |
+          if [ ! -f "my-upload-key.jks" ]; then
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=CI, OU=Dev, O=SmartFileOrganizer, L=Unknown, S=Unknown, C=US"
+          fi
+
           if [ -f "debug.keystore.base64" ] && [ ! -f "debug.keystore" ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           elif [ ! -f "debug.keystore" ]; then
@@ -60,6 +72,10 @@ jobs:
           chmod +x ./gradlew
 
       - name: Build Optimized Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
         run: |
           ./gradlew assembleRelease --stacktrace
           APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
