@@ -3,6 +3,7 @@ package com.smartfileorganizer
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.smartfileorganizer.core.update.AppUpdateChecker
+import com.smartfileorganizer.core.update.UpdateCheckResult
 import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,5 +137,54 @@ class QuickMoveAndUpdateTest {
         """.trimIndent()
         assertNull(AppUpdateChecker.parseReleaseJson(noApkJson, currentVersion = "1.0"))
         assertNull(AppUpdateChecker.parseReleaseJson("not valid json", currentVersion = "1.0"))
+    }
+
+    @Test
+    fun `AppUpdateChecker config and detailed parsing cover v1_1_25, first APK, up-to-date, and errors`() {
+        assertEquals(
+            "https://api.github.com/repos/Soumensonu/Smart-File-Organizer/releases/latest",
+            AppUpdateChecker.DEFAULT_RELEASES_API_URL
+        )
+        assertEquals("SmartFileOrganizer", AppUpdateChecker.USER_AGENT)
+
+        assertTrue(AppUpdateChecker.isNewerVersion("1.0", "v1.1.25"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.24", "v1.1.25"))
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.25", "v1.1.25"))
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.26", "v1.1.25"))
+
+        val releaseJson = """
+            {
+              "tag_name": "v1.1.25",
+              "body": "Performance polish",
+              "assets": [
+                {
+                  "name": "SmartFileOrganizer-release.apk",
+                  "browser_download_url": "https://github.com/Soumensonu/Smart-File-Organizer/releases/download/v1.1.25/SmartFileOrganizer-release.apk"
+                },
+                {
+                  "name": "SmartFileOrganizer-debug.apk",
+                  "browser_download_url": "https://github.com/Soumensonu/Smart-File-Organizer/releases/download/v1.1.25/SmartFileOrganizer-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val available = AppUpdateChecker.parseReleaseJsonDetailed(releaseJson, "1.0")
+        assertTrue(available is UpdateCheckResult.UpdateAvailable)
+        val info = (available as UpdateCheckResult.UpdateAvailable).info
+        assertEquals("1.1.25", info.latestVersion)
+        assertEquals("SmartFileOrganizer-release.apk", info.apkFileName)
+
+        val upToDate = AppUpdateChecker.parseReleaseJsonDetailed(releaseJson, "1.1.25")
+        assertTrue(upToDate is UpdateCheckResult.UpToDate)
+
+        val malformed = AppUpdateChecker.parseReleaseJsonDetailed("{broken", "1.0")
+        assertTrue(malformed is UpdateCheckResult.Error)
+
+        val missingApk = AppUpdateChecker.parseReleaseJsonDetailed(
+            """{"tag_name": "v2.0.0", "body": "Notes", "assets": []}""",
+            "1.0"
+        )
+        assertTrue(missingApk is UpdateCheckResult.Error)
     }
 }

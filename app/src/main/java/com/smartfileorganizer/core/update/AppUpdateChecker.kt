@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.smartfileorganizer.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -15,7 +16,9 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 
 /**
  * Metadata describing a newer app release available on GitHub Releases.
@@ -26,6 +29,15 @@ data class UpdateInfo(
     val apkDownloadUrl: String,
     val apkFileName: String = "smart-file-organizer-update.apk"
 )
+
+/**
+ * Structured outcome of checking GitHub Releases for app updates.
+ */
+sealed class UpdateCheckResult {
+    data class UpdateAvailable(val info: UpdateInfo) : UpdateCheckResult()
+    data class UpToDate(val currentVersion: String, val latestVersion: String) : UpdateCheckResult()
+    data class Error(val message: String) : UpdateCheckResult()
+}
 
 /**
  * Result returned when attempting to hand off a downloaded APK to Android's package installer.
@@ -44,6 +56,8 @@ object AppUpdateChecker {
 
     const val DEFAULT_RELEASES_API_URL =
         "https://api.github.com/repos/Soumensonu/Smart-File-Organizer/releases/latest"
+
+    const val USER_AGENT = "SmartFileOrganizer"
 
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 12_000
@@ -97,23 +111,33 @@ object AppUpdateChecker {
     }
 
     /**
-     * Parses a GitHub Releases `/releases/latest` JSON payload using [JSONObject].
-     * Returns an [UpdateInfo] only if the release tag is newer than [currentVersion]
-     * and includes an HTTPS `.apk` asset download URL.
+     * Parses a GitHub Releases `/releases/latest` JSON payload into a detailed [UpdateCheckResult].
+     * Selects the first HTTPS `.apk` asset from `assets`.
      */
-    fun parseReleaseJson(jsonString: String, currentVersion: String): UpdateInfo? {
+    fun parseReleaseJsonDetailed(jsonString: String, currentVersion: String): UpdateCheckResult {
         return try {
             val root = JSONObject(jsonString)
             val tagName = root.optString("tag_name", "").trim()
-            if (tagName.isEmpty() || !isNewerVersion(currentVersion, tagName)) {
-                return null
+            if (tagName.isEmpty()) {
+                return UpdateCheckResult.Error("Latest release is missing a version tag.")
+            }
+
+            val normalizedCurrent = normalizeVersion(currentVersion)
+            val normalizedLatest = normalizeVersion(tagName)
+            if (!isNewerVersion(currentVersion, tagName)) {
+                return UpdateCheckResult.UpToDate(
+                    currentVersion = normalizedCurrent,
+                    latestVersion = normalizedLatest
+                )
             }
 
             val releaseNotes = root.optString("body", "")
                 .trim()
                 .ifEmpty { "Bug fixes and performance improvements." }
 
-            val assets = root.optJSONArray("assets") ?: return null
+            val assets = root.optJSONArray("assets")
+                ?: return UpdateCheckResult.Error("Version $normalizedLatest is available, but no APK asset was found.")
+
             var apkUrl: String? = null
             var apkName = "smart-file-organizer-update.apk"
 
@@ -131,28 +155,41 @@ object AppUpdateChecker {
                 }
             }
 
-            val resolvedUrl = apkUrl ?: return null
-            UpdateInfo(
-                latestVersion = normalizeVersion(tagName),
-                releaseNotes = releaseNotes,
-                apkDownloadUrl = resolvedUrl,
-                apkFileName = apkName
+            val resolvedUrl = apkUrl
+                ?: return UpdateCheckResult.Error("Version $normalizedLatest is available, but no APK download was found.")
+
+            UpdateCheckResult.UpdateAvailable(
+                UpdateInfo(
+                    latestVersion = normalizedLatest,
+                    releaseNotes = releaseNotes,
+                    apkDownloadUrl = resolvedUrl,
+                    apkFileName = apkName
+                )
             )
         } catch (e: Exception) {
-            null
+            UpdateCheckResult.Error("Received an unexpected response from GitHub.")
         }
     }
 
     /**
-     * Queries GitHub Releases on [Dispatchers.IO] via [HttpURLConnection].
-     * Fails silently and returns `null` when offline, unconfigured, or if no newer APK is found.
+     * Parses a GitHub Releases `/releases/latest` JSON payload using [JSONObject].
+     * Returns an [UpdateInfo] only if the release tag is newer than [currentVersion]
+     * and includes an HTTPS `.apk` asset download URL.
      */
-    suspend fun checkForUpdate(
-        currentVersion: String,
+    fun parseReleaseJson(jsonString: String, currentVersion: String): UpdateInfo? {
+        return (parseReleaseJsonDetailed(jsonString, currentVersion) as? UpdateCheckResult.UpdateAvailable)?.info
+    }
+
+    /**
+     * Queries GitHub Releases on [Dispatchers.IO] via [HttpURLConnection] and returns a
+     * detailed [UpdateCheckResult] suitable for manual "Check for Updates" UI feedback.
+     */
+    suspend fun checkForUpdateDetailed(
+        currentVersion: String = BuildConfig.VERSION_NAME,
         apiUrl: String = DEFAULT_RELEASES_API_URL
-    ): UpdateInfo? = withContext(Dispatchers.IO) {
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
         if (apiUrl.contains("YOUR_GITHUB_USERNAME") || !apiUrl.startsWith("https://", ignoreCase = true)) {
-            return@withContext null
+            return@withContext UpdateCheckResult.Error("Update URL is not configured properly.")
         }
 
         var connection: HttpURLConnection? = null
@@ -163,20 +200,47 @@ object AppUpdateChecker {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "SmartFileOrganizer-Android")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
 
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                return@withContext null
+            val responseCode = connection.responseCode
+            when (responseCode) {
+                HttpURLConnection.HTTP_OK -> {
+                    val responseBody = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    parseReleaseJsonDetailed(responseBody, currentVersion)
+                }
+                HttpURLConnection.HTTP_NOT_FOUND -> {
+                    UpdateCheckResult.Error("No published releases found on GitHub yet.")
+                }
+                HttpURLConnection.HTTP_FORBIDDEN, 429 -> {
+                    UpdateCheckResult.Error("GitHub API rate limit reached. Please try again later.")
+                }
+                else -> {
+                    UpdateCheckResult.Error("Unable to check for updates (HTTP $responseCode).")
+                }
             }
-
-            val responseBody = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            parseReleaseJson(responseBody, currentVersion)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnknownHostException) {
+            UpdateCheckResult.Error("No internet connection. Please check your network and try again.")
+        } catch (e: SocketTimeoutException) {
+            UpdateCheckResult.Error("Connection timed out while checking for updates.")
         } catch (e: Exception) {
-            null
+            UpdateCheckResult.Error("Could not reach GitHub to check for updates.")
         } finally {
             connection?.disconnect()
         }
+    }
+
+    /**
+     * Queries GitHub Releases on [Dispatchers.IO] via [HttpURLConnection].
+     * Fails silently and returns `null` when offline, unconfigured, or if no newer APK is found.
+     */
+    suspend fun checkForUpdate(
+        currentVersion: String,
+        apiUrl: String = DEFAULT_RELEASES_API_URL
+    ): UpdateInfo? {
+        return (checkForUpdateDetailed(currentVersion, apiUrl) as? UpdateCheckResult.UpdateAvailable)?.info
     }
 
     /**
@@ -283,7 +347,7 @@ object AppUpdateChecker {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", "SmartFileOrganizer-Android")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_OK) {

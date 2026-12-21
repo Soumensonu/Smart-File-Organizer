@@ -89,6 +89,7 @@ import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
 import com.smartfileorganizer.core.ui.components.ThreeDPrimaryButton
 import com.smartfileorganizer.core.update.AppUpdateChecker
 import com.smartfileorganizer.core.update.InstallLaunchResult
+import com.smartfileorganizer.core.update.UpdateCheckResult
 import com.smartfileorganizer.core.update.UpdateInfo
 import com.smartfileorganizer.data.organizer.MovedFileRecord
 import com.smartfileorganizer.data.organizer.OrganizationResult
@@ -263,10 +264,14 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     var hasCheckedForUpdates by rememberSaveable { mutableStateOf(false) }
+    var isCheckingForUpdates by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableFloatStateOf(0f) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    val currentVersionName = remember(context) {
+        AppUpdateChecker.getCurrentAppVersionName(context)
+    }
 
     LaunchedEffect(Unit) {
         onInitialLoad()
@@ -550,6 +555,34 @@ fun HomeScreen(
                             },
                             testTag = "recycle_bin_tool_card",
                             onClick = { onRecycleBinClick?.invoke() }
+                        )
+
+                        // 6. Manual Check for Updates row
+                        CheckForUpdatesCard(
+                            currentVersion = currentVersionName,
+                            isChecking = isCheckingForUpdates,
+                            onClick = {
+                                if (isCheckingForUpdates) return@CheckForUpdatesCard
+                                isCheckingForUpdates = true
+                                coroutineScope.launch {
+                                    when (val result = AppUpdateChecker.checkForUpdateDetailed(currentVersionName)) {
+                                        is UpdateCheckResult.UpdateAvailable -> {
+                                            availableUpdate = result.info
+                                        }
+                                        is UpdateCheckResult.UpToDate -> {
+                                            snackbarHostState.showSnackbar(
+                                                message = "You're up to date (v${result.currentVersion})."
+                                            )
+                                        }
+                                        is UpdateCheckResult.Error -> {
+                                            snackbarHostState.showSnackbar(
+                                                message = result.message
+                                            )
+                                        }
+                                    }
+                                    isCheckingForUpdates = false
+                                }
+                            }
                         )
                     }
                 }
@@ -921,6 +954,115 @@ fun StorageToolActionCard(
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 3D Elevated row card on HomeScreen allowing users to manually check GitHub Releases for updates.
+ */
+@Composable
+fun CheckForUpdatesCard(
+    currentVersion: String,
+    isChecking: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accentBlue = Color(0xFF3B82F6)
+    ThreeDElevatedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("check_for_updates_card"),
+        shape = RoundedCornerShape(22.dp),
+        accentTint = accentBlue,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        elevation = 9.dp,
+        onClick = if (isChecking) null else onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                ThreeDIconOrb(
+                    icon = Icons.Default.SystemUpdate,
+                    accentColor = accentBlue,
+                    orbSize = 50.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 16.dp,
+                    contentDescription = "Check for Updates"
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Check for Updates",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = accentBlue.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "v${AppUpdateChecker.normalizeVersion(currentVersion)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentBlue,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isChecking) {
+                            "Checking GitHub Releases..."
+                        } else {
+                            "See if a newer version is available to download"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentBlue.copy(alpha = 0.16f))
+                    .border(
+                        width = 1.dp,
+                        color = accentBlue.copy(alpha = 0.3f),
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accentBlue
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Check for Updates",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
