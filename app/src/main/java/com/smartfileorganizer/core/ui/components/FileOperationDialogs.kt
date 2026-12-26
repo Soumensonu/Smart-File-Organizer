@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
@@ -33,9 +34,11 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,9 +60,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.smartfileorganizer.core.utils.OpenAsMimeCategory
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
+import java.io.File
 import java.util.Locale
 
 /**
@@ -829,3 +834,271 @@ fun CreateNewFileDialog(
     )
 }
 
+/**
+ * Clean 3D elevated dialog shown when tapping a `.zip` archive in Explorer or Archives category.
+ * Offers "Extract Here", "Extract to Folder", and "Open with another app".
+ */
+@Composable
+fun ZipExtractDialog(
+    archiveName: String,
+    formattedSize: String? = null,
+    onExtractHere: () -> Unit,
+    onExtractToFolder: () -> Unit,
+    onOpenExternally: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val archiveAmber = Color(0xFFF59E0B)
+    val subfolderName = remember(archiveName) {
+        File(archiveName).nameWithoutExtension.ifBlank { "Extracted" }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        ThreeDElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("zip_extract_dialog"),
+            shape = RoundedCornerShape(26.dp),
+            accentTint = archiveAmber,
+            containerColor = MaterialTheme.colorScheme.surface,
+            elevation = 16.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ThreeDIconOrb(
+                        icon = Icons.Default.FolderZip,
+                        accentColor = archiveAmber,
+                        orbSize = 52.dp,
+                        iconSize = 26.dp,
+                        cornerRadius = 16.dp,
+                        contentDescription = "ZIP Archive"
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = archiveName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = buildString {
+                                append("ZIP archive")
+                                if (!formattedSize.isNullOrBlank()) {
+                                    append(" • ")
+                                    append(formattedSize)
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Target folder preview pod
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Unarchive,
+                            contentDescription = null,
+                            tint = archiveAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Extracts into folder \"$subfolderName/\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Primary action: Extract Here
+                ThreeDPrimaryButton(
+                    onClick = {
+                        onDismiss()
+                        onExtractHere()
+                    },
+                    primaryColor = archiveAmber,
+                    secondaryColor = Color(0xFFD97706),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("zip_extract_here_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Unarchive,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Extract Here",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Secondary action: Extract to Folder
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onExtractToFolder()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("zip_extract_to_folder_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Extract to Folder",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenExternally()
+                        },
+                        modifier = Modifier.testTag("zip_open_external_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open with another app")
+                    }
+
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("zip_extract_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lightweight modal progress dialog displayed while extracting a `.zip` archive on `Dispatchers.IO`.
+ */
+@Composable
+fun ZipExtractingProgressDialog(
+    archiveName: String,
+    extractedCount: Int,
+    currentEntryName: String
+) {
+    val archiveAmber = Color(0xFFF59E0B)
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        ThreeDElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("zip_extracting_progress_dialog"),
+            shape = RoundedCornerShape(24.dp),
+            accentTint = archiveAmber,
+            containerColor = MaterialTheme.colorScheme.surface,
+            elevation = 16.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = archiveAmber,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Extracting archive...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = archiveName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = archiveAmber,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+
+                Text(
+                    text = if (currentEntryName.isNotBlank()) {
+                        "$extractedCount files extracted • $currentEntryName"
+                    } else {
+                        "Preparing files..."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

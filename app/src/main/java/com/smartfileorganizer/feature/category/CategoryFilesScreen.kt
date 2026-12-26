@@ -73,6 +73,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +99,8 @@ import com.smartfileorganizer.core.ui.components.FolderPickerDialog
 import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
 import com.smartfileorganizer.core.ui.components.RenameFileDialog
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
+import com.smartfileorganizer.core.ui.components.ZipExtractDialog
+import com.smartfileorganizer.core.ui.components.ZipExtractingProgressDialog
 import com.smartfileorganizer.core.ui.components.galleryDragSelect
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
@@ -257,6 +260,10 @@ fun CategoryFilesScreen(
         mutableStateOf<Pair<FolderPickerActionMode, List<ScannedFile>>?>(null)
     }
     var activeFileProperties by remember { mutableStateOf<FilePropertiesInfo?>(null) }
+    var zipActionFile by remember { mutableStateOf<ScannedFile?>(null) }
+    var extractingZipName by remember { mutableStateOf<String?>(null) }
+    var extractingCount by remember { mutableIntStateOf(0) }
+    var extractingCurrentEntry by remember { mutableStateOf("") }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -326,6 +333,9 @@ fun CategoryFilesScreen(
             FileOperationsRepository.isEditableTextFile(file.name) && onOpenTextEditor != null -> {
                 onOpenTextEditor(file.path)
             }
+            FileOperationsRepository.isZipFile(file.name) -> {
+                zipActionFile = file
+            }
             else -> {
                 val result = FileActionHelper.openFile(context, file.path)
                 if (!result.isSuccess && result.errorMessage != null) {
@@ -334,6 +344,37 @@ fun CategoryFilesScreen(
                     }
                 }
             }
+        }
+    }
+
+    fun startZipExtraction(
+        zipFile: ScannedFile,
+        destDir: String,
+        clearSelection: Boolean = false
+    ) {
+        if (extractingZipName != null) return
+        extractingZipName = zipFile.name
+        extractingCount = 0
+        extractingCurrentEntry = ""
+        coroutineScope.launch {
+            val res = fileOpsRepository.extractZip(
+                context = context,
+                zipFilePath = zipFile.path,
+                targetDirPath = destDir,
+                onProgress = { count, currentName ->
+                    extractingCount = count
+                    extractingCurrentEntry = currentName
+                }
+            )
+            extractingZipName = null
+            if (res.isSuccess) {
+                if (clearSelection) {
+                    selectedFileIds = emptySet()
+                    isMultiSelectMode = false
+                }
+                onRefreshScan()
+            }
+            snackbarHostState.showSnackbar(res.message)
         }
     }
 
@@ -859,25 +900,63 @@ fun CategoryFilesScreen(
             quickMovePreferences = quickMovePrefs,
             onConfirmDestination = { destDir ->
                 folderPickerTarget = null
-                coroutineScope.launch {
-                    val paths = targetFiles.map { it.path }
-                    val res = when (mode) {
-                        FolderPickerActionMode.COPY ->
-                            fileOpsRepository.copyFilesToDirectory(context, paths, destDir)
-                        FolderPickerActionMode.MOVE ->
-                            fileOpsRepository.moveFilesToDirectory(context, paths, destDir)
-                        FolderPickerActionMode.EXTRACT ->
-                            fileOpsRepository.extractZip(context, paths.first(), destDir)
+                if (mode == FolderPickerActionMode.EXTRACT) {
+                    startZipExtraction(
+                        zipFile = targetFiles.first(),
+                        destDir = destDir,
+                        clearSelection = true
+                    )
+                } else {
+                    coroutineScope.launch {
+                        val paths = targetFiles.map { it.path }
+                        val res = when (mode) {
+                            FolderPickerActionMode.COPY ->
+                                fileOpsRepository.copyFilesToDirectory(context, paths, destDir)
+                            FolderPickerActionMode.MOVE ->
+                                fileOpsRepository.moveFilesToDirectory(context, paths, destDir)
+                            FolderPickerActionMode.EXTRACT -> error("Handled above")
+                        }
+                        if (res.isSuccess) {
+                            selectedFileIds = emptySet()
+                            isMultiSelectMode = false
+                            onRefreshScan()
+                        }
+                        snackbarHostState.showSnackbar(res.message)
                     }
-                    if (res.isSuccess) {
-                        selectedFileIds = emptySet()
-                        isMultiSelectMode = false
-                        onRefreshScan()
-                    }
-                    snackbarHostState.showSnackbar(res.message)
                 }
             },
             onDismiss = { folderPickerTarget = null }
+        )
+    }
+
+    zipActionFile?.let { file ->
+        ZipExtractDialog(
+            archiveName = file.name,
+            formattedSize = FileScannerRepository.formatFileSize(file.sizeBytes),
+            onExtractHere = {
+                val parentDir = File(file.path).parentFile?.absolutePath ?: "/storage/emulated/0"
+                startZipExtraction(file, parentDir)
+            },
+            onExtractToFolder = {
+                folderPickerTarget = FolderPickerActionMode.EXTRACT to listOf(file)
+            },
+            onOpenExternally = {
+                val result = FileActionHelper.openFile(context, file.path)
+                if (!result.isSuccess && result.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(result.errorMessage)
+                    }
+                }
+            },
+            onDismiss = { zipActionFile = null }
+        )
+    }
+
+    extractingZipName?.let { activeZip ->
+        ZipExtractingProgressDialog(
+            archiveName = activeZip,
+            extractedCount = extractingCount,
+            currentEntryName = extractingCurrentEntry
         )
     }
 

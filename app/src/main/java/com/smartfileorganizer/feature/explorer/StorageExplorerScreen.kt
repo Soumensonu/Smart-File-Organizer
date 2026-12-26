@@ -100,6 +100,8 @@ import com.smartfileorganizer.core.ui.components.RenameFileDialog
 import com.smartfileorganizer.core.ui.components.SafeDeleteConfirmDialog
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ZipExtractDialog
+import com.smartfileorganizer.core.ui.components.ZipExtractingProgressDialog
 import com.smartfileorganizer.core.ui.components.galleryDragSelect
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
@@ -185,6 +187,10 @@ fun StorageExplorerScreen(
     var showCreateFileDialog by remember { mutableStateOf(false) }
     var newFolderNameInput by remember { mutableStateOf("") }
     var previewVisualFilePath by remember { mutableStateOf<String?>(null) }
+    var zipActionEntry by remember { mutableStateOf<StorageDirectoryEntry?>(null) }
+    var extractingZipName by remember { mutableStateOf<String?>(null) }
+    var extractingCount by remember { mutableIntStateOf(0) }
+    var extractingCurrentEntry by remember { mutableStateOf("") }
 
     var isGridView by remember { mutableStateOf(false) }
     var isMultiSelectMode by remember { mutableStateOf(false) }
@@ -326,6 +332,9 @@ fun StorageExplorerScreen(
             FileOperationsRepository.isEditableTextFile(entry.name) -> {
                 onOpenTextEditor(entry.path)
             }
+            FileOperationsRepository.isZipFile(entry.name) -> {
+                zipActionEntry = entry
+            }
             else -> {
                 val res = FileActionHelper.openFile(context, entry.path)
                 if (!res.isSuccess && res.errorMessage != null) {
@@ -334,6 +343,39 @@ fun StorageExplorerScreen(
                     }
                 }
             }
+        }
+    }
+
+    fun startZipExtraction(
+        zipPath: String,
+        zipName: String,
+        destDir: String,
+        clearSelection: Boolean = false
+    ) {
+        if (extractingZipName != null) return
+        extractingZipName = zipName
+        extractingCount = 0
+        extractingCurrentEntry = ""
+        coroutineScope.launch {
+            val res = fileOpsRepository.extractZip(
+                context = context,
+                zipFilePath = zipPath,
+                targetDirPath = destDir,
+                onProgress = { count, currentName ->
+                    extractingCount = count
+                    extractingCurrentEntry = currentName
+                }
+            )
+            extractingZipName = null
+            if (res.isSuccess) {
+                if (clearSelection) {
+                    selectedEntryPaths = emptySet()
+                    isMultiSelectMode = false
+                }
+                refreshTrigger++
+                onStorageMutated()
+            }
+            snackbarHostState.showSnackbar(res.message)
         }
     }
 
@@ -868,26 +910,60 @@ fun StorageExplorerScreen(
             onConfirmDestination = { destFolder ->
                 folderPickerState = null
                 pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
-                coroutineScope.launch {
-                    val res = when (mode) {
-                        FolderPickerActionMode.COPY ->
-                            fileOpsRepository.copyFilesToDirectory(context, listOf(entry.path), destFolder)
-                        FolderPickerActionMode.MOVE ->
-                            fileOpsRepository.moveFilesToDirectory(context, listOf(entry.path), destFolder)
-                        FolderPickerActionMode.EXTRACT ->
-                            fileOpsRepository.extractZip(context, entry.path, destFolder)
+                if (mode == FolderPickerActionMode.EXTRACT) {
+                    startZipExtraction(entry.path, entry.name, destFolder)
+                } else {
+                    coroutineScope.launch {
+                        val res = when (mode) {
+                            FolderPickerActionMode.COPY ->
+                                fileOpsRepository.copyFilesToDirectory(context, listOf(entry.path), destFolder)
+                            FolderPickerActionMode.MOVE ->
+                                fileOpsRepository.moveFilesToDirectory(context, listOf(entry.path), destFolder)
+                            FolderPickerActionMode.EXTRACT -> error("Handled above")
+                        }
+                        if (res.isSuccess) {
+                            refreshTrigger++
+                            onStorageMutated()
+                        }
+                        snackbarHostState.showSnackbar(res.message)
                     }
-                    if (res.isSuccess) {
-                        refreshTrigger++
-                        onStorageMutated()
-                    }
-                    snackbarHostState.showSnackbar(res.message)
                 }
             },
             onDismiss = {
                 pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
                 folderPickerState = null
             }
+        )
+    }
+
+    zipActionEntry?.let { entry ->
+        ZipExtractDialog(
+            archiveName = entry.name,
+            formattedSize = FileScannerRepository.formatFileSize(entry.sizeBytes),
+            onExtractHere = {
+                val parentDir = File(entry.path).parentFile?.absolutePath ?: currentDirPath
+                startZipExtraction(entry.path, entry.name, parentDir)
+            },
+            onExtractToFolder = {
+                folderPickerState = FolderPickerActionMode.EXTRACT to entry
+            },
+            onOpenExternally = {
+                val res = FileActionHelper.openFile(context, entry.path)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(res.errorMessage)
+                    }
+                }
+            },
+            onDismiss = { zipActionEntry = null }
+        )
+    }
+
+    extractingZipName?.let { activeZip ->
+        ZipExtractingProgressDialog(
+            archiveName = activeZip,
+            extractedCount = extractingCount,
+            currentEntryName = extractingCurrentEntry
         )
     }
 
@@ -1021,22 +1097,31 @@ fun StorageExplorerScreen(
             onConfirmDestination = { destFolder ->
                 batchFolderPickerMode = null
                 pinnedFolderPaths = resolvedQuickMovePrefs.getPinnedFolders()
-                coroutineScope.launch {
-                    val res = when (mode) {
-                        FolderPickerActionMode.COPY ->
-                            fileOpsRepository.copyFilesToDirectory(context, selectedPathsList, destFolder)
-                        FolderPickerActionMode.MOVE ->
-                            fileOpsRepository.moveFilesToDirectory(context, selectedPathsList, destFolder)
-                        FolderPickerActionMode.EXTRACT ->
-                            fileOpsRepository.extractZip(context, selectedPathsList.first(), destFolder)
+                if (mode == FolderPickerActionMode.EXTRACT) {
+                    val firstPath = selectedPathsList.first()
+                    startZipExtraction(
+                        zipPath = firstPath,
+                        zipName = File(firstPath).name,
+                        destDir = destFolder,
+                        clearSelection = true
+                    )
+                } else {
+                    coroutineScope.launch {
+                        val res = when (mode) {
+                            FolderPickerActionMode.COPY ->
+                                fileOpsRepository.copyFilesToDirectory(context, selectedPathsList, destFolder)
+                            FolderPickerActionMode.MOVE ->
+                                fileOpsRepository.moveFilesToDirectory(context, selectedPathsList, destFolder)
+                            FolderPickerActionMode.EXTRACT -> error("Handled above")
+                        }
+                        if (res.isSuccess) {
+                            selectedEntryPaths = emptySet()
+                            isMultiSelectMode = false
+                            refreshTrigger++
+                            onStorageMutated()
+                        }
+                        snackbarHostState.showSnackbar(res.message)
                     }
-                    if (res.isSuccess) {
-                        selectedEntryPaths = emptySet()
-                        isMultiSelectMode = false
-                        refreshTrigger++
-                        onStorageMutated()
-                    }
-                    snackbarHostState.showSnackbar(res.message)
                 }
             },
             onDismiss = {

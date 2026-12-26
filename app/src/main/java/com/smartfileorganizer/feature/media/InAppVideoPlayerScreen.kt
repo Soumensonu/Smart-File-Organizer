@@ -19,8 +19,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -97,6 +100,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class VideoAspectMode(val label: String) {
     FIT("Fit"),
@@ -147,6 +152,18 @@ internal fun formatMediaTimeMs(ms: Int): String {
         String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+internal fun formatSeekDeltaMs(deltaMs: Int): String {
+    val sign = if (deltaMs >= 0) "+" else "-"
+    val totalSeconds = abs(deltaMs) / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return if (minutes > 0) {
+        "${sign}${minutes}m ${seconds}s"
+    } else {
+        "${sign}${seconds}s"
     }
 }
 
@@ -212,6 +229,10 @@ fun InAppVideoPlayerScreen(
     var showBrightnessOverlay by remember { mutableStateOf(false) }
     var showVolumeOverlay by remember { mutableStateOf(false) }
     var doubleTapSeekBadge by remember { mutableStateOf<String?>(null) }
+    var doubleTapBadgeToken by remember { mutableIntStateOf(0) }
+    var isHorizontalSeeking by remember { mutableStateOf(false) }
+    var horizontalSeekDeltaMs by remember { mutableIntStateOf(0) }
+    var horizontalSeekTargetMs by remember { mutableIntStateOf(0) }
 
     val initialOrientation = remember { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     val initialBrightness = remember { activity?.window?.attributes?.screenBrightness ?: -1f }
@@ -234,9 +255,12 @@ fun InAppVideoPlayerScreen(
         vv.seekTo(target)
         currentPositionMs = target
         doubleTapSeekBadge = if (deltaMs < 0) "-10s" else "+10s"
+        val token = ++doubleTapBadgeToken
         coroutineScope.launch {
             delay(700L)
-            doubleTapSeekBadge = null
+            if (doubleTapBadgeToken == token) {
+                doubleTapSeekBadge = null
+            }
         }
     }
 
@@ -486,12 +510,12 @@ fun InAppVideoPlayerScreen(
                 }
         )
 
-        // Gesture layer (Tap, Double-Tap -10/+10, Vertical drag Brightness/Volume)
+        // Gesture layer (Tap, Double-Tap -10/+10, axis-locked Horizontal Slide-to-Seek & Vertical Brightness/Volume)
         if (!isInPip) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isLocked, durationMs) {
+                    .pointerInput(isLocked, isPrepared, durationMs) {
                         detectTapGestures(
                             onTap = {
                                 controlsVisible = !controlsVisible
@@ -507,40 +531,116 @@ fun InAppVideoPlayerScreen(
                             }
                         )
                     }
-                    .pointerInput(isLocked, maxVolume) {
+                    .pointerInput(isLocked, isPrepared, durationMs, maxVolume) {
                         if (!isLocked) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    showBrightnessOverlay = false
-                                    showVolumeOverlay = false
-                                },
-                                onDragCancel = {
-                                    showBrightnessOverlay = false
-                                    showVolumeOverlay = false
-                                },
-                                onVerticalDrag = { change, dragAmount ->
-                                    val isLeftHalf = change.position.x < size.width / 2f
-                                    val delta = -dragAmount / size.height.coerceAtLeast(1)
-                                    if (isLeftHalf) {
-                                        val nextBrightness = (brightnessLevel + delta * 1.4f).coerceIn(0.05f, 1.0f)
-                                        brightnessLevel = nextBrightness
-                                        activity?.window?.let { window ->
-                                            val attrs = window.attributes
-                                            attrs.screenBrightness = nextBrightness
-                                            window.attributes = attrs
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val pointerId = down.id
+                                val isLeftHalf = down.position.x < size.width / 2f
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var lastPos = down.position
+
+                                // 0 = undecided, 1 = horizontal seek, 2 = vertical brightness/volume
+                                var lockedAxis = 0
+                                var startSeekMs = 0
+                                var completedCleanly = false
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) {
+                                            completedCleanly = true
+                                            break
                                         }
-                                        showBrightnessOverlay = true
-                                        showVolumeOverlay = false
-                                    } else {
-                                        val nextVolFrac = (volumeFraction + delta * 1.4f).coerceIn(0f, 1f)
-                                        volumeFraction = nextVolFrac
-                                        val volIndex = (nextVolFrac * maxVolume).toInt().coerceIn(0, maxVolume)
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volIndex, 0)
-                                        showVolumeOverlay = true
-                                        showBrightnessOverlay = false
+
+                                        val stepX = change.position.x - lastPos.x
+                                        val stepY = change.position.y - lastPos.y
+                                        lastPos = change.position
+                                        totalDx += stepX
+                                        totalDy += stepY
+
+                                        if (lockedAxis == 0) {
+                                            if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
+                                                if (abs(totalDx) > abs(totalDy)) {
+                                                    if (isPrepared && durationMs > 0) {
+                                                        lockedAxis = 1
+                                                        startSeekMs = runCatching {
+                                                            videoViewRef?.currentPosition ?: currentPositionMs
+                                                        }.getOrDefault(currentPositionMs)
+                                                        isSeekingByUser = true
+                                                        isHorizontalSeeking = true
+                                                        horizontalSeekStartPreview(
+                                                            totalDx = totalDx,
+                                                            containerWidth = size.width,
+                                                            startSeekMs = startSeekMs,
+                                                            durationMs = durationMs
+                                                        ).let { (targetMs, deltaMs) ->
+                                                            horizontalSeekTargetMs = targetMs
+                                                            horizontalSeekDeltaMs = deltaMs
+                                                        }
+                                                        showBrightnessOverlay = false
+                                                        showVolumeOverlay = false
+                                                        change.consume()
+                                                    } else {
+                                                        // Video not ready to seek; abort tracking horizontal drag
+                                                        break
+                                                    }
+                                                } else {
+                                                    lockedAxis = 2
+                                                }
+                                            }
+                                        }
+
+                                        if (lockedAxis == 1) {
+                                            change.consume()
+                                            val (targetMs, deltaMs) = horizontalSeekStartPreview(
+                                                totalDx = totalDx,
+                                                containerWidth = size.width,
+                                                startSeekMs = startSeekMs,
+                                                durationMs = durationMs
+                                            )
+                                            horizontalSeekTargetMs = targetMs
+                                            horizontalSeekDeltaMs = deltaMs
+                                        } else if (lockedAxis == 2) {
+                                            change.consume()
+                                            val delta = -stepY / size.height.coerceAtLeast(1)
+                                            if (isLeftHalf) {
+                                                val nextBrightness = (brightnessLevel + delta * 1.4f).coerceIn(0.05f, 1.0f)
+                                                brightnessLevel = nextBrightness
+                                                activity?.window?.let { window ->
+                                                    val attrs = window.attributes
+                                                    attrs.screenBrightness = nextBrightness
+                                                    window.attributes = attrs
+                                                }
+                                                showBrightnessOverlay = true
+                                                showVolumeOverlay = false
+                                            } else {
+                                                val nextVolFrac = (volumeFraction + delta * 1.4f).coerceIn(0f, 1f)
+                                                volumeFraction = nextVolFrac
+                                                val volIndex = (nextVolFrac * maxVolume).toInt().coerceIn(0, maxVolume)
+                                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volIndex, 0)
+                                                showVolumeOverlay = true
+                                                showBrightnessOverlay = false
+                                            }
+                                        }
                                     }
+                                } finally {
+                                    if (lockedAxis == 1) {
+                                        if (completedCleanly) {
+                                            val finalTarget = horizontalSeekTargetMs.coerceIn(0, durationMs.coerceAtLeast(0))
+                                            videoViewRef?.seekTo(finalTarget)
+                                            currentPositionMs = finalTarget
+                                        }
+                                        isHorizontalSeeking = false
+                                        isSeekingByUser = false
+                                    }
+                                    showBrightnessOverlay = false
+                                    showVolumeOverlay = false
                                 }
-                            )
+                            }
                         }
                     }
             )
@@ -615,9 +715,23 @@ fun InAppVideoPlayerScreen(
             )
         }
 
+        // Horizontal slide-to-seek center overlay
+        AnimatedVisibility(
+            visible = isHorizontalSeeking && !isInPip && !isLocked,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            SlideToSeekOverlay(
+                deltaMs = horizontalSeekDeltaMs,
+                targetPositionMs = horizontalSeekTargetMs,
+                durationMs = durationMs
+            )
+        }
+
         // Double-tap seek indicator
         AnimatedVisibility(
-            visible = doubleTapSeekBadge != null,
+            visible = doubleTapSeekBadge != null && !isHorizontalSeeking,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -796,15 +910,20 @@ fun InAppVideoPlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val displayedPositionMs = when {
+                            isHorizontalSeeking -> horizontalSeekTargetMs
+                            isSeekingByUser -> sliderDragPosition.toInt()
+                            else -> currentPositionMs
+                        }
                         Text(
-                            text = formatMediaTimeMs(if (isSeekingByUser) sliderDragPosition.toInt() else currentPositionMs),
+                            text = formatMediaTimeMs(displayedPositionMs),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Slider(
-                            value = if (isSeekingByUser) sliderDragPosition else currentPositionMs.toFloat(),
+                            value = displayedPositionMs.toFloat(),
                             onValueChange = {
                                 isSeekingByUser = true
                                 sliderDragPosition = it
@@ -980,3 +1099,77 @@ private fun VideoHudActionChip(
         }
     }
 }
+
+private fun horizontalSeekStartPreview(
+    totalDx: Float,
+    containerWidth: Int,
+    startSeekMs: Int,
+    durationMs: Int
+): Pair<Int, Int> {
+    val maxSpanMs = durationMs.coerceIn(30_000, 120_000)
+    val rawDeltaMs = ((totalDx / containerWidth.coerceAtLeast(1)) * maxSpanMs).roundToInt()
+    val targetMs = (startSeekMs + rawDeltaMs).coerceIn(0, durationMs.coerceAtLeast(0))
+    return targetMs to (targetMs - startSeekMs)
+}
+
+@Composable
+private fun SlideToSeekOverlay(
+    deltaMs: Int,
+    targetPositionMs: Int,
+    durationMs: Int
+) {
+    val isForward = deltaMs >= 0
+    val progress = if (durationMs > 0) {
+        (targetPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Black.copy(alpha = 0.78f),
+        modifier = Modifier.testTag("video_slide_seek_overlay")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
+                    contentDescription = if (isForward) "Seeking forward" else "Seeking backward",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
+                )
+                Text(
+                    text = formatSeekDeltaMs(deltaMs),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
+            }
+
+            Text(
+                text = "${formatMediaTimeMs(targetPositionMs)} / ${formatMediaTimeMs(durationMs)}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.9f)
+            )
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .width(148.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.White.copy(alpha = 0.25f)
+            )
+        }
+    }
+}
+

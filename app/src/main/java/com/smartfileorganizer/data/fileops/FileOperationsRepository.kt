@@ -9,16 +9,21 @@ import android.media.MediaScannerConnection
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.data.organizer.FileOrganizerRepository
 import com.smartfileorganizer.data.scanner.FileScannerRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -340,18 +345,27 @@ class FileOperationsRepository {
 
     /**
      * Safely extracts a `.zip` archive at [zipFilePath] into a conflict-free subfolder inside [targetDirPath]
-     * with strict Zip-Slip path traversal protection.
+     * with strict Zip-Slip path traversal protection, header validation, and optional progress reporting.
      */
     suspend fun extractZip(
         context: Context?,
         zipFilePath: String,
-        targetDirPath: String
+        targetDirPath: String,
+        onProgress: ((extractedFiles: Int, currentEntryName: String) -> Unit)? = null
     ): FileOperationResult = withContext(Dispatchers.IO) {
         val zipFile = File(zipFilePath)
-        if (!zipFile.exists() || !zipFile.isFile) {
+        if (!zipFile.exists() || !zipFile.isFile || !zipFile.canRead()) {
             return@withContext FileOperationResult(
                 isSuccess = false,
-                message = "ZIP archive not found."
+                message = "ZIP archive not found or unreadable."
+            )
+        }
+
+        // Validate ZIP magic signature so corrupted/renamed files don't silently extract 0 entries
+        if (!hasValidZipSignature(zipFile)) {
+            return@withContext FileOperationResult(
+                isSuccess = false,
+                message = "This archive appears corrupted or isn't a valid ZIP file."
             )
         }
 
@@ -379,17 +393,20 @@ class FileOperationsRepository {
         val canonicalDestRoot = extractionRootDir.canonicalPath
         val extractedPaths = mutableListOf<String>()
         var extractedFilesCount = 0
+        var sawAnyEntry = false
 
         return@withContext try {
             ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
                 val buffer = ByteArray(64 * 1024)
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
+                    currentCoroutineContext().ensureActive()
+                    sawAnyEntry = true
                     val currentEntry = entry
                     val outFile = File(extractionRootDir, currentEntry.name)
                     val canonicalOutPath = outFile.canonicalPath
 
-                    // Zip-Slip security check
+                    // Zip-Slip security check: destination must stay strictly inside extractionRootDir
                     if (
                         !canonicalOutPath.equals(canonicalDestRoot, ignoreCase = false) &&
                         !canonicalOutPath.startsWith("$canonicalDestRoot${File.separator}")
@@ -401,20 +418,31 @@ class FileOperationsRepository {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
+                        onProgress?.invoke(extractedFilesCount, File(currentEntry.name).name)
                         BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
                             var read: Int
                             while (zis.read(buffer).also { read = it } != -1) {
+                                currentCoroutineContext().ensureActive()
                                 bos.write(buffer, 0, read)
                             }
                             bos.flush()
                         }
                         extractedFilesCount++
                         extractedPaths.add(outFile.absolutePath)
+                        onProgress?.invoke(extractedFilesCount, File(currentEntry.name).name)
                     }
 
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
+            }
+
+            if (!sawAnyEntry) {
+                extractionRootDir.deleteRecursively()
+                return@withContext FileOperationResult(
+                    isSuccess = false,
+                    message = "This ZIP archive is empty or couldn't be read."
+                )
             }
 
             scanPaths(context, extractedPaths)
@@ -425,12 +453,60 @@ class FileOperationsRepository {
                 outputPath = extractionRootDir.absolutePath,
                 message = "Extracted $extractedFilesCount ${if (extractedFilesCount == 1) "file" else "files"} to \"$uniqueExtractFolderName\"."
             )
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            extractionRootDir.deleteRecursively()
+            throw e
+        } catch (e: SecurityException) {
+            extractionRootDir.deleteRecursively()
             FileOperationResult(
                 isSuccess = false,
-                message = "Could not extract archive: ${e.localizedMessage ?: "Invalid ZIP"}"
+                message = "Extraction blocked for safety: archive contains an invalid path."
+            )
+        } catch (e: ZipException) {
+            extractionRootDir.deleteRecursively()
+            val lowerMsg = e.localizedMessage?.lowercase(Locale.ROOT).orEmpty()
+            val userMsg = if (lowerMsg.contains("encrypt") || lowerMsg.contains("password")) {
+                "This ZIP archive is password-protected and can't be extracted here. Try opening it with another app."
+            } else {
+                "This ZIP archive appears corrupted or unsupported."
+            }
+            FileOperationResult(
+                isSuccess = false,
+                message = userMsg
+            )
+        } catch (e: EOFException) {
+            extractionRootDir.deleteRecursively()
+            FileOperationResult(
+                isSuccess = false,
+                message = "This ZIP archive is incomplete or corrupted."
+            )
+        } catch (e: Exception) {
+            extractionRootDir.deleteRecursively()
+            FileOperationResult(
+                isSuccess = false,
+                message = "Could not extract archive: ${e.localizedMessage ?: "Unreadable ZIP"}"
             )
         }
+    }
+
+    private fun hasValidZipSignature(file: File): Boolean {
+        return runCatching {
+            if (file.length() < 4L) return@runCatching false
+            val header = ByteArray(4)
+            FileInputStream(file).use { fis ->
+                if (fis.read(header) < 4) return@runCatching false
+            }
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            val b2 = header[2].toInt() and 0xFF
+            val b3 = header[3].toInt() and 0xFF
+            // Local file header (PK\x03\x04), empty archive (PK\x05\x06), or spanned archive (PK\x07\x08)
+            b0 == 0x50 && b1 == 0x4B && (
+                (b2 == 0x03 && b3 == 0x04) ||
+                    (b2 == 0x05 && b3 == 0x06) ||
+                    (b2 == 0x07 && b3 == 0x08)
+                )
+        }.getOrDefault(false)
     }
 
     /**
@@ -736,6 +812,7 @@ class FileOperationsRepository {
         val PDF_EXTENSIONS = setOf("pdf")
         val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v")
         val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "wma")
+        val ZIP_EXTENSIONS = setOf("zip")
 
         val QUICK_CREATE_EXTENSIONS = listOf(".txt", ".pdf", ".doc", ".md", ".csv", ".json", ".html")
 
@@ -781,6 +858,17 @@ class FileOperationsRepository {
                 .lowercase(Locale.ROOT)
                 .trim()
             return ext in AUDIO_EXTENSIONS
+        }
+
+        /**
+         * Returns `true` if [fileNameOrPath] is a `.zip` archive supported by the built-in extractor.
+         */
+        fun isZipFile(fileNameOrPath: String): Boolean {
+            val ext = fileNameOrPath
+                .substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase(Locale.ROOT)
+                .trim()
+            return ext in ZIP_EXTENSIONS
         }
 
         /**
