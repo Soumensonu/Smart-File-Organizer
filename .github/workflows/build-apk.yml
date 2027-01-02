@@ -34,31 +34,14 @@ jobs:
           fi
 
       - name: Prepare Keystore, Secrets (.env) & Gradle Wrapper
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f "my-upload-key.jks" ]; then
-            keytool -genkeypair -v \
-              -keystore my-upload-key.jks \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass android \
-              -keypass android \
-              -dname "CN=CI, OU=Dev, O=SmartFileOrganizer, L=Unknown, S=Unknown, C=US"
-          fi
-
-          if [ -f "debug.keystore.base64" ] && [ ! -f "debug.keystore" ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f "debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          else
+            echo "ERROR: UPLOAD_KEYSTORE_BASE64 secret is missing!"
+            exit 1
           fi
 
           if [ ! -f ".env" ]; then
