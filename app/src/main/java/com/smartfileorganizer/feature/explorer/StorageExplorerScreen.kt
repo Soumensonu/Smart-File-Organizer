@@ -34,24 +34,29 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,10 +101,13 @@ import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
 import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
 import com.smartfileorganizer.core.ui.components.FolderPickerDialog
 import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
+import com.smartfileorganizer.core.ui.components.ProMultiSelectActionBar
 import com.smartfileorganizer.core.ui.components.RenameFileDialog
 import com.smartfileorganizer.core.ui.components.SafeDeleteConfirmDialog
+import com.smartfileorganizer.core.ui.components.SelectionMoreActionsBottomSheet
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
+import com.smartfileorganizer.core.ui.components.ViewAndSortBottomSheet
 import com.smartfileorganizer.core.ui.components.ZipExtractDialog
 import com.smartfileorganizer.core.ui.components.ZipExtractingProgressDialog
 import com.smartfileorganizer.core.ui.components.galleryDragSelect
@@ -108,6 +116,9 @@ import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
+import com.smartfileorganizer.data.preferences.ExplorerIconSize
+import com.smartfileorganizer.data.preferences.ExplorerPreferences
+import com.smartfileorganizer.data.preferences.ExplorerViewMode
 import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
@@ -142,6 +153,7 @@ data class StorageDirectoryEntry(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageExplorerScreen(
+    initialDirectoryPath: String? = null,
     fileOpsRepository: FileOperationsRepository = remember { FileOperationsRepository() },
     trashRepository: TrashRepository = remember { TrashRepository() },
     quickMovePreferences: QuickMovePreferences? = null,
@@ -157,7 +169,12 @@ fun StorageExplorerScreen(
     val resolvedQuickMovePrefs = remember(context, quickMovePreferences) {
         quickMovePreferences ?: QuickMovePreferences(context)
     }
+    val explorerPrefs = remember(context) { ExplorerPreferences(context) }
     var pinnedFolderPaths by remember { mutableStateOf(resolvedQuickMovePrefs.getPinnedFolders()) }
+    var showHiddenFiles by remember { mutableStateOf(explorerPrefs.isShowHiddenFiles()) }
+    var favoritePaths by remember { mutableStateOf(explorerPrefs.getFavorites()) }
+    var pinnedTopPaths by remember { mutableStateOf(explorerPrefs.getPinnedTopItems()) }
+    var hiddenListPaths by remember { mutableStateOf(explorerPrefs.getHiddenPaths()) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -166,8 +183,19 @@ fun StorageExplorerScreen(
             ?: File("/storage/emulated/0")
     }
     val rootPath = rootDir.absolutePath
+    val resolvedStartDir = remember(initialDirectoryPath, rootPath) {
+        val candidate = initialDirectoryPath?.let { File(it) }
+        if (candidate != null && candidate.exists() && candidate.isDirectory && candidate.absolutePath.startsWith(rootPath)) {
+            candidate.absolutePath
+        } else {
+            rootPath
+        }
+    }
 
-    var currentDirPath by remember { mutableStateOf(rootPath) }
+    var currentDirPath by remember { mutableStateOf(resolvedStartDir) }
+    var viewConfig by remember(currentDirPath) {
+        mutableStateOf(explorerPrefs.getViewConfigForFolder(currentDirPath))
+    }
     var entries by remember { mutableStateOf<List<StorageDirectoryEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
@@ -183,6 +211,9 @@ fun StorageExplorerScreen(
     }
     var activeProperties by remember { mutableStateOf<FilePropertiesInfo?>(null) }
     var showNewItemMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showViewAndSortSheet by remember { mutableStateOf(false) }
+    var showSelectionMoreSheet by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showCreateFileDialog by remember { mutableStateOf(false) }
     var newFolderNameInput by remember { mutableStateOf("") }
@@ -192,7 +223,6 @@ fun StorageExplorerScreen(
     var extractingCount by remember { mutableIntStateOf(0) }
     var extractingCurrentEntry by remember { mutableStateOf("") }
 
-    var isGridView by remember { mutableStateOf(false) }
     var isMultiSelectMode by remember { mutableStateOf(false) }
     var selectedEntryPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var batchFolderPickerMode by remember { mutableStateOf<FolderPickerActionMode?>(null) }
@@ -218,21 +248,25 @@ fun StorageExplorerScreen(
         }
     }
 
-    LaunchedEffect(currentDirPath, refreshTrigger) {
+    LaunchedEffect(currentDirPath, refreshTrigger, showHiddenFiles, viewConfig, pinnedTopPaths, hiddenListPaths) {
         isLoading = true
         entries = withContext(Dispatchers.IO) {
             val dir = File(currentDirPath)
             val children = runCatching { dir.listFiles() }.getOrNull().orEmpty()
-            children
-                .filter { !it.name.startsWith(".") }
-                .sortedWith(
-                    compareByDescending<File> { it.isDirectory }
-                        .thenBy { it.name.lowercase(Locale.ROOT) }
-                )
+            val mapped = children
+                .filter { child ->
+                    if (showHiddenFiles) true
+                    else !child.name.startsWith(".") &&
+                        ExplorerPreferences.normalizePath(child.absolutePath) !in hiddenListPaths
+                }
                 .map { child ->
                     if (child.isDirectory) {
                         val subItems = runCatching {
-                            child.listFiles()?.count { !it.name.startsWith(".") } ?: 0
+                            child.listFiles()?.count { f ->
+                                if (showHiddenFiles) true
+                                else !f.name.startsWith(".") &&
+                                    ExplorerPreferences.normalizePath(f.absolutePath) !in hiddenListPaths
+                            } ?: 0
                         }.getOrDefault(0)
                         StorageDirectoryEntry(
                             path = child.absolutePath,
@@ -264,6 +298,16 @@ fun StorageExplorerScreen(
                         )
                     }
                 }
+            ExplorerPreferences.sortItems(
+                items = mapped,
+                config = viewConfig,
+                pinnedTopPaths = pinnedTopPaths,
+                pathSelector = { it.path },
+                nameSelector = { it.name },
+                isDirSelector = { it.isDirectory },
+                sizeSelector = { it.sizeBytes },
+                modifiedSelector = { it.lastModified }
+            )
         }
         isLoading = false
     }
@@ -460,16 +504,6 @@ fun StorageExplorerScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { isGridView = !isGridView },
-                        modifier = Modifier.testTag("explorer_view_mode_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
-                            contentDescription = if (isGridView) "Switch to List view" else "Switch to Grid view"
-                        )
-                    }
-
                     val isCurrentPinned = pinnedFolderPaths.any {
                         QuickMovePreferences.normalizePath(it) ==
                             QuickMovePreferences.normalizePath(currentDirPath)
@@ -501,9 +535,7 @@ fun StorageExplorerScreen(
                     Box {
                         FilledTonalIconButton(
                             onClick = { showNewItemMenu = true },
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .testTag("explorer_new_item_button")
+                            modifier = Modifier.testTag("explorer_new_item_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Add,
@@ -516,12 +548,7 @@ fun StorageExplorerScreen(
                             onDismissRequest = { showNewItemMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "New File",
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
+                                text = { Text("New File", fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.NoteAdd,
@@ -536,12 +563,7 @@ fun StorageExplorerScreen(
                                 modifier = Modifier.testTag("explorer_menu_new_file")
                             )
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "New Folder",
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
+                                text = { Text("New Folder", fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.CreateNewFolder,
@@ -558,6 +580,84 @@ fun StorageExplorerScreen(
                             )
                         }
                     }
+
+                    // 3-dot Overflow Menu: New Folder, Refresh, View & Sort, Show Hidden Files
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("explorer_overflow_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("New Folder", fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = Color(0xFFF59E0B))
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    newFolderNameInput = ""
+                                    showCreateFolderDialog = true
+                                },
+                                modifier = Modifier.testTag("explorer_overflow_new_folder")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Refresh", fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Refresh, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    refreshTrigger++
+                                },
+                                modifier = Modifier.testTag("explorer_overflow_refresh")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("View & Sort", fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showViewAndSortSheet = true
+                                },
+                                modifier = Modifier.testTag("explorer_overflow_view_sort")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Show Hidden Files", fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (showHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = if (showHiddenFiles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (showHiddenFiles) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Enabled",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    val next = !showHiddenFiles
+                                    showHiddenFiles = next
+                                    explorerPrefs.setShowHiddenFiles(next)
+                                },
+                                modifier = Modifier.testTag("explorer_overflow_show_hidden")
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -567,12 +667,21 @@ fun StorageExplorerScreen(
         },
         bottomBar = {
             if (isMultiSelectMode && validSelectedPaths.isNotEmpty()) {
-                ExplorerBatchActionBar(
+                ProMultiSelectActionBar(
                     selectedCount = validSelectedPaths.size,
+                    canRename = validSelectedPaths.size == 1,
+                    testTag = "explorer_batch_action_bar",
                     onCopy = { batchFolderPickerMode = FolderPickerActionMode.COPY },
-                    onMove = { batchFolderPickerMode = FolderPickerActionMode.MOVE },
-                    onZip = { showBatchCompressDialog = true },
-                    onDelete = { showBatchDeleteDialog = true }
+                    onCut = { batchFolderPickerMode = FolderPickerActionMode.MOVE },
+                    onDelete = { showBatchDeleteDialog = true },
+                    onRename = {
+                        val singlePath = validSelectedPaths.singleOrNull()
+                        val target = entries.firstOrNull { it.path == singlePath }
+                        if (target != null) {
+                            renameEntry = target
+                        }
+                    },
+                    onMore = { showSelectionMoreSheet = true }
                 )
             }
         },
@@ -648,10 +757,15 @@ fun StorageExplorerScreen(
                     }
                 }
 
-                isGridView -> {
+                viewConfig.viewMode == ExplorerViewMode.GRID -> {
+                    val minGridCellSize = when (viewConfig.iconSize) {
+                        ExplorerIconSize.BIGGER -> 172.dp
+                        ExplorerIconSize.MEDIUM -> 148.dp
+                        ExplorerIconSize.SMALLER -> 114.dp
+                    }
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Adaptive(minSize = 148.dp),
+                        columns = GridCells.Adaptive(minSize = minGridCellSize),
                         modifier = Modifier
                             .widthIn(max = 840.dp)
                             .fillMaxSize()
@@ -671,9 +785,13 @@ fun StorageExplorerScreen(
                             contentType = { if (it.isDirectory) "dir_grid" else "file_grid" }
                         ) { entry ->
                             val isSelected = entry.path in validSelectedPaths
+                            val normalized = ExplorerPreferences.normalizePath(entry.path)
                             ExplorerEntryGridCard(
                                 entry = entry,
                                 isSelected = isSelected,
+                                isFavorite = normalized in favoritePaths,
+                                isPinnedToTop = normalized in pinnedTopPaths,
+                                iconSizeOption = viewConfig.iconSize,
                                 onCardClick = {
                                     if (isMultiSelectMode) {
                                         toggleEntrySelection(entry.path)
@@ -693,26 +811,34 @@ fun StorageExplorerScreen(
                 }
 
                 else -> {
+                    val isCompact = viewConfig.viewMode == ExplorerViewMode.COMPACT
                     LazyColumn(
                         modifier = Modifier
                             .widthIn(max = 760.dp)
                             .fillMaxSize()
                             .testTag("explorer_entries_list"),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(
+                            horizontal = if (isCompact) 14.dp else 20.dp,
+                            vertical = if (isCompact) 8.dp else 14.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
                     ) {
                         items(
                             items = entries,
                             key = { it.path },
                             contentType = { if (it.isDirectory) "dir_list" else "file_list" }
                         ) { entry ->
+                            val normalized = ExplorerPreferences.normalizePath(entry.path)
                             val isEntryPinned = entry.isDirectory && pinnedFolderPaths.any {
-                                QuickMovePreferences.normalizePath(it) ==
-                                    QuickMovePreferences.normalizePath(entry.path)
+                                QuickMovePreferences.normalizePath(it) == normalized
                             }
                             ExplorerEntryRow(
                                 entry = entry,
+                                isCompact = isCompact,
+                                iconSizeOption = viewConfig.iconSize,
                                 isPinnedFolder = isEntryPinned,
+                                isFavorite = normalized in favoritePaths,
+                                isPinnedToTop = normalized in pinnedTopPaths,
                                 isSelected = entry.path in validSelectedPaths,
                                 isMultiSelectMode = isMultiSelectMode,
                                 onTogglePinFolder = if (entry.isDirectory && !isMultiSelectMode) {
@@ -1205,12 +1331,141 @@ fun StorageExplorerScreen(
             onDismiss = { showBatchDeleteDialog = false }
         )
     }
+
+    if (showViewAndSortSheet) {
+        ViewAndSortBottomSheet(
+            config = viewConfig,
+            showHiddenFiles = showHiddenFiles,
+            onConfigChange = { nextConfig ->
+                viewConfig = nextConfig
+                explorerPrefs.saveViewConfig(currentDirPath, nextConfig)
+            },
+            onShowHiddenFilesChange = { nextShow ->
+                showHiddenFiles = nextShow
+                explorerPrefs.setShowHiddenFiles(nextShow)
+            },
+            onDismiss = { showViewAndSortSheet = false }
+        )
+    }
+
+    if (showSelectionMoreSheet && validSelectedPaths.isNotEmpty()) {
+        val selectedList = entries.filter { it.path in validSelectedPaths }
+        val normalizedList = selectedList.map { ExplorerPreferences.normalizePath(it.path) }
+        val allFavorited = normalizedList.isNotEmpty() && normalizedList.all { it in favoritePaths }
+        val allPinnedTop = normalizedList.isNotEmpty() && normalizedList.all { it in pinnedTopPaths }
+        val allHidden = selectedList.isNotEmpty() && selectedList.all {
+            it.name.startsWith(".") || ExplorerPreferences.normalizePath(it.path) in hiddenListPaths
+        }
+        val onlyFiles = selectedList.filter { !it.isDirectory }.map { it.path }
+
+        SelectionMoreActionsBottomSheet(
+            selectedCount = selectedList.size,
+            allFavorited = allFavorited,
+            allPinnedToTop = allPinnedTop,
+            allHidden = allHidden,
+            onCompressZip = { showBatchCompressDialog = true },
+            onMoveTo = { batchFolderPickerMode = FolderPickerActionMode.MOVE },
+            onCopyTo = { batchFolderPickerMode = FolderPickerActionMode.COPY },
+            onShare = if (onlyFiles.isNotEmpty()) {
+                {
+                    val res = if (onlyFiles.size == 1) {
+                        FileActionHelper.shareFile(context, onlyFiles.first())
+                    } else {
+                        FileActionHelper.shareMultipleFiles(context, onlyFiles)
+                    }
+                    if (!res.isSuccess && res.errorMessage != null) {
+                        coroutineScope.launch { snackbarHostState.showSnackbar(res.errorMessage) }
+                    }
+                }
+            } else null,
+            onToggleFavorite = {
+                if (allFavorited) {
+                    normalizedList.forEach { explorerPrefs.removeFavorite(it) }
+                } else {
+                    explorerPrefs.addFavorites(normalizedList)
+                }
+                favoritePaths = explorerPrefs.getFavorites()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (allFavorited) "Removed from Favorites" else "Added to Favorites"
+                    )
+                }
+            },
+            onTogglePinToTop = {
+                if (allPinnedTop) {
+                    normalizedList.forEach { explorerPrefs.removePinToTop(it) }
+                } else {
+                    explorerPrefs.addPinsToTop(normalizedList)
+                }
+                pinnedTopPaths = explorerPrefs.getPinnedTopItems()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (allPinnedTop) "Unpinned from top" else "Pinned to top"
+                    )
+                }
+            },
+            onToggleHide = {
+                coroutineScope.launch {
+                    var changedCount = 0
+                    withContext(Dispatchers.IO) {
+                        selectedList.forEach { entry ->
+                            val file = File(entry.path)
+                            val norm = ExplorerPreferences.normalizePath(entry.path)
+                            if (allHidden) {
+                                if (entry.name.startsWith(".")) {
+                                    val newName = entry.name.removePrefix(".").ifBlank { entry.name }
+                                    val target = File(file.parentFile, newName)
+                                    if (!target.exists() && file.renameTo(target)) {
+                                        changedCount++
+                                    } else {
+                                        explorerPrefs.removeHiddenPath(norm)
+                                        changedCount++
+                                    }
+                                } else {
+                                    explorerPrefs.removeHiddenPath(norm)
+                                    changedCount++
+                                }
+                            } else {
+                                val target = File(file.parentFile, ".${entry.name.removePrefix(".")}")
+                                if (!entry.name.startsWith(".") && !target.exists() && file.renameTo(target)) {
+                                    changedCount++
+                                } else {
+                                    explorerPrefs.addHiddenPath(norm)
+                                    changedCount++
+                                }
+                            }
+                        }
+                    }
+                    hiddenListPaths = explorerPrefs.getHiddenPaths()
+                    selectedEntryPaths = emptySet()
+                    isMultiSelectMode = false
+                    refreshTrigger++
+                    onStorageMutated()
+                    snackbarHostState.showSnackbar(
+                        if (allHidden) "Unhid $changedCount item(s)" else "Hid $changedCount item(s)"
+                    )
+                }
+            },
+            onProperties = if (selectedList.size == 1) {
+                {
+                    coroutineScope.launch {
+                        activeProperties = fileOpsRepository.getFileProperties(selectedList.first().path)
+                    }
+                }
+            } else null,
+            onDismiss = { showSelectionMoreSheet = false }
+        )
+    }
 }
 
 @Composable
 private fun ExplorerEntryRow(
     entry: StorageDirectoryEntry,
+    isCompact: Boolean = false,
+    iconSizeOption: ExplorerIconSize = ExplorerIconSize.MEDIUM,
     isPinnedFolder: Boolean = false,
+    isFavorite: Boolean = false,
+    isPinnedToTop: Boolean = false,
     isSelected: Boolean = false,
     isMultiSelectMode: Boolean = false,
     onTogglePinFolder: (() -> Unit)? = null,
@@ -1223,22 +1478,34 @@ private fun ExplorerEntryRow(
     } else {
         getCategoryUiModelById(entry.scannedFile?.categoryId ?: "documents").accentColor
     }
+    val visualSize = when {
+        isCompact && iconSizeOption == ExplorerIconSize.BIGGER -> 40.dp
+        isCompact && iconSizeOption == ExplorerIconSize.MEDIUM -> 34.dp
+        isCompact && iconSizeOption == ExplorerIconSize.SMALLER -> 28.dp
+        iconSizeOption == ExplorerIconSize.BIGGER -> 56.dp
+        iconSizeOption == ExplorerIconSize.MEDIUM -> 48.dp
+        else -> 40.dp
+    }
+    val cornerRadius = if (isCompact) 10.dp else 14.dp
 
     ThreeDElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("explorer_entry_${entry.name}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(if (isCompact) 14.dp else 18.dp),
         accentTint = accentColor,
         selectedBorderColor = if (isSelected) accentColor else null,
-        elevation = if (isSelected) 10.dp else 6.dp,
+        elevation = if (isSelected) 10.dp else if (isCompact) 3.dp else 6.dp,
         onClick = onPrimaryClick,
         onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(
+                    horizontal = if (isCompact) 10.dp else 14.dp,
+                    vertical = if (isCompact) 6.dp else 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isMultiSelectMode) {
@@ -1246,18 +1513,18 @@ private fun ExplorerEntryRow(
                     imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Not selected",
                     tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(if (isCompact) 8.dp else 10.dp))
             }
 
             if (entry.isDirectory) {
                 ThreeDIconOrb(
                     icon = Icons.Default.Folder,
                     accentColor = Color(0xFFF59E0B),
-                    orbSize = 48.dp,
-                    iconSize = 24.dp,
-                    cornerRadius = 14.dp
+                    orbSize = visualSize,
+                    iconSize = visualSize * 0.52f,
+                    cornerRadius = cornerRadius
                 )
             } else {
                 val sf = entry.scannedFile
@@ -1268,35 +1535,59 @@ private fun ExplorerEntryRow(
                         fallbackIcon = catMeta.icon,
                         accentColor = catMeta.accentColor,
                         contentScale = ContentScale.Crop,
-                        iconSize = 22.dp,
+                        iconSize = visualSize * 0.46f,
                         targetSizePx = 200,
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(visualSize)
+                            .clip(RoundedCornerShape(cornerRadius))
                     )
                 } else {
                     ThreeDIconOrb(
                         icon = Icons.Default.Description,
                         accentColor = accentColor,
-                        orbSize = 48.dp,
-                        iconSize = 24.dp,
-                        cornerRadius = 14.dp
+                        orbSize = visualSize,
+                        iconSize = visualSize * 0.5f,
+                        cornerRadius = cornerRadius
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(if (isCompact) 10.dp else 14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isPinnedToTop) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned to top",
+                            tint = Color(0xFF8B5CF6),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = "Favorite",
+                            tint = Color(0xFFEC4899),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    Text(
+                        text = entry.name,
+                        style = if (isCompact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                if (!isCompact) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                }
                 val metaSubtitle = if (entry.isDirectory) {
                     "${entry.childItemCount} ${if (entry.childItemCount == 1) "item" else "items"} • ${FileScannerRepository.formatLastModifiedDate(entry.lastModified)}"
                 } else {
@@ -1304,14 +1595,14 @@ private fun ExplorerEntryRow(
                 }
                 Text(
                     text = metaSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (isCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (entry.isDirectory && onTogglePinFolder != null) {
+            if (entry.isDirectory && onTogglePinFolder != null && !isCompact) {
                 IconButton(
                     onClick = onTogglePinFolder,
                     modifier = Modifier.testTag("explorer_pin_folder_${entry.name}")
@@ -1332,7 +1623,8 @@ private fun ExplorerEntryRow(
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Options for ${entry.name}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
                     )
                 }
             }
@@ -1344,6 +1636,9 @@ private fun ExplorerEntryRow(
 private fun ExplorerEntryGridCard(
     entry: StorageDirectoryEntry,
     isSelected: Boolean,
+    isFavorite: Boolean = false,
+    isPinnedToTop: Boolean = false,
+    iconSizeOption: ExplorerIconSize = ExplorerIconSize.MEDIUM,
     onCardClick: () -> Unit,
     onToggleSelect: () -> Unit,
     onMoreClick: () -> Unit
@@ -1352,6 +1647,11 @@ private fun ExplorerEntryGridCard(
         Color(0xFFF59E0B)
     } else {
         getCategoryUiModelById(entry.scannedFile?.categoryId ?: "documents").accentColor
+    }
+    val orbSize = when (iconSizeOption) {
+        ExplorerIconSize.BIGGER -> 68.dp
+        ExplorerIconSize.MEDIUM -> 58.dp
+        ExplorerIconSize.SMALLER -> 44.dp
     }
 
     ThreeDElevatedCard(
@@ -1375,9 +1675,9 @@ private fun ExplorerEntryGridCard(
                     ThreeDIconOrb(
                         icon = Icons.Default.Folder,
                         accentColor = Color(0xFFF59E0B),
-                        orbSize = 60.dp,
-                        iconSize = 30.dp,
-                        cornerRadius = 18.dp
+                        orbSize = orbSize,
+                        iconSize = orbSize * 0.5f,
+                        cornerRadius = 16.dp
                     )
                 } else {
                     val sf = entry.scannedFile
@@ -1388,7 +1688,7 @@ private fun ExplorerEntryGridCard(
                             fallbackIcon = catMeta.icon,
                             accentColor = catMeta.accentColor,
                             contentScale = ContentScale.Crop,
-                            iconSize = 34.dp,
+                            iconSize = orbSize * 0.55f,
                             targetSizePx = 320,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1396,8 +1696,8 @@ private fun ExplorerEntryGridCard(
                         ThreeDIconOrb(
                             icon = Icons.Default.Description,
                             accentColor = accentColor,
-                            orbSize = 56.dp,
-                            iconSize = 28.dp,
+                            orbSize = orbSize,
+                            iconSize = orbSize * 0.5f,
                             cornerRadius = 16.dp
                         )
                     }
@@ -1419,6 +1719,36 @@ private fun ExplorerEntryGridCard(
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+
+                if (isPinnedToTop || isFavorite) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isPinnedToTop) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = "Pinned to top",
+                                tint = Color(0xFFC4B5FD),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        if (isFavorite) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = "Favorite",
+                                tint = Color(0xFFF472B6),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1453,61 +1783,6 @@ private fun ExplorerEntryGridCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExplorerBatchActionBar(
-    selectedCount: Int,
-    onCopy: () -> Unit,
-    onMove: () -> Unit,
-    onZip: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Surface(
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("explorer_batch_action_bar")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilledTonalButton(onClick = onCopy) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Copy")
-            }
-            FilledTonalButton(onClick = onMove) {
-                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Move")
-            }
-            FilledTonalButton(onClick = onZip) {
-                Icon(Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("ZIP")
-            }
-            FilledTonalButton(
-                onClick = onDelete,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                )
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Delete ($selectedCount)")
             }
         }
     }

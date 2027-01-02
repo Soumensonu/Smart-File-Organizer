@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -48,12 +49,14 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -62,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +87,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.smartfileorganizer.core.ui.components.AppSettingsDialog
+import com.smartfileorganizer.core.ui.components.HomeDrawerSheetContent
+import com.smartfileorganizer.core.ui.components.SavedPathsDialog
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.ui.components.ThreeDIconOrb
 import com.smartfileorganizer.core.ui.components.ThreeDMetricPod
@@ -91,10 +98,14 @@ import com.smartfileorganizer.core.update.AppUpdateChecker
 import com.smartfileorganizer.core.update.InstallLaunchResult
 import com.smartfileorganizer.core.update.UpdateCheckResult
 import com.smartfileorganizer.core.update.UpdateInfo
+import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.data.organizer.MovedFileRecord
 import com.smartfileorganizer.data.organizer.OrganizationResult
+import com.smartfileorganizer.data.preferences.ExplorerPreferences
+import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 /**
@@ -254,6 +265,7 @@ fun HomeScreen(
     onScanAndOrganizeClick: (() -> Unit)? = null,
     onFindDuplicatesClick: (() -> Unit)? = null,
     onBrowseStorageClick: (() -> Unit)? = null,
+    onOpenExplorerAtPath: ((String) -> Unit)? = null,
     onLargeFilesCleanerClick: (() -> Unit)? = null,
     onWhatsAppCleanerClick: (() -> Unit)? = null,
     onRecycleBinClick: (() -> Unit)? = null,
@@ -263,6 +275,18 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val explorerPrefs = remember(context) { ExplorerPreferences(context) }
+    val quickMovePrefs = remember(context) { QuickMovePreferences(context) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    var showHiddenFiles by remember { mutableStateOf(explorerPrefs.isShowHiddenFiles()) }
+    var applyToAllFolders by remember { mutableStateOf(explorerPrefs.isApplyToAllFolders()) }
+    var favoritePaths by remember { mutableStateOf(explorerPrefs.getFavorites().toList().sorted()) }
+    var bookmarkPaths by remember { mutableStateOf(quickMovePrefs.getPinnedFolders()) }
+    var showFavoritesDialog by remember { mutableStateOf(false) }
+    var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+
     var hasCheckedForUpdates by rememberSaveable { mutableStateOf(false) }
     var isCheckingForUpdates by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -285,6 +309,15 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) {
+            showHiddenFiles = explorerPrefs.isShowHiddenFiles()
+            applyToAllFolders = explorerPrefs.isApplyToAllFolders()
+            favoritePaths = explorerPrefs.getFavorites().toList().sorted()
+            bookmarkPaths = quickMovePrefs.getPinnedFolders()
+        }
+    }
+
     val countsByCategory = remember(uiState.scannedFilesByCategory) {
         uiState.scannedFilesByCategory.mapValues { it.value.size }
     }
@@ -296,6 +329,77 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    fun triggerManualUpdateCheck() {
+        if (isCheckingForUpdates) return
+        isCheckingForUpdates = true
+        coroutineScope.launch {
+            when (val result = AppUpdateChecker.checkForUpdateDetailed(currentVersionName)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    availableUpdate = result.info
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    snackbarHostState.showSnackbar(
+                        message = "You're up to date (v${result.currentVersion})."
+                    )
+                }
+                is UpdateCheckResult.Error -> {
+                    snackbarHostState.showSnackbar(message = result.message)
+                }
+            }
+            isCheckingForUpdates = false
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            HomeDrawerSheetContent(
+                currentVersion = currentVersionName,
+                favoritesCount = favoritePaths.size,
+                bookmarksCount = bookmarkPaths.size,
+                trashCount = uiState.trashedFiles.size,
+                showHiddenFiles = showHiddenFiles,
+                isCheckingForUpdates = isCheckingForUpdates,
+                onHomeClick = {
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onInternalStorageClick = {
+                    coroutineScope.launch { drawerState.close() }
+                    onBrowseStorageClick?.invoke()
+                },
+                onFavoritesClick = {
+                    favoritePaths = explorerPrefs.getFavorites().toList().sorted()
+                    coroutineScope.launch { drawerState.close() }
+                    showFavoritesDialog = true
+                },
+                onDuplicatesClick = {
+                    coroutineScope.launch { drawerState.close() }
+                    onFindDuplicatesClick?.invoke()
+                },
+                onRecycleBinClick = {
+                    coroutineScope.launch { drawerState.close() }
+                    onRecycleBinClick?.invoke()
+                },
+                onBookmarksClick = {
+                    bookmarkPaths = quickMovePrefs.getPinnedFolders()
+                    coroutineScope.launch { drawerState.close() }
+                    showBookmarksDialog = true
+                },
+                onToggleShowHiddenFiles = { enabled ->
+                    showHiddenFiles = enabled
+                    explorerPrefs.setShowHiddenFiles(enabled)
+                },
+                onSettingsClick = {
+                    coroutineScope.launch { drawerState.close() }
+                    showSettingsDialog = true
+                },
+                onCheckForUpdatesClick = {
+                    coroutineScope.launch { drawerState.close() }
+                    triggerManualUpdateCheck()
+                }
+            )
+        }
+    ) {
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -303,6 +407,17 @@ fun HomeScreen(
         topBar = {
             Column {
                 TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { coroutineScope.launch { drawerState.open() } },
+                            modifier = Modifier.testTag("home_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "Open navigation menu"
+                            )
+                        }
+                    },
                     title = {
                         Column {
                             Text(
@@ -561,33 +676,75 @@ fun HomeScreen(
                         CheckForUpdatesCard(
                             currentVersion = currentVersionName,
                             isChecking = isCheckingForUpdates,
-                            onClick = {
-                                if (isCheckingForUpdates) return@CheckForUpdatesCard
-                                isCheckingForUpdates = true
-                                coroutineScope.launch {
-                                    when (val result = AppUpdateChecker.checkForUpdateDetailed(currentVersionName)) {
-                                        is UpdateCheckResult.UpdateAvailable -> {
-                                            availableUpdate = result.info
-                                        }
-                                        is UpdateCheckResult.UpToDate -> {
-                                            snackbarHostState.showSnackbar(
-                                                message = "You're up to date (v${result.currentVersion})."
-                                            )
-                                        }
-                                        is UpdateCheckResult.Error -> {
-                                            snackbarHostState.showSnackbar(
-                                                message = result.message
-                                            )
-                                        }
-                                    }
-                                    isCheckingForUpdates = false
-                                }
-                            }
+                            onClick = { triggerManualUpdateCheck() }
                         )
                     }
                 }
             }
         }
+    }
+    }
+
+    if (showFavoritesDialog) {
+        SavedPathsDialog(
+            title = "Favorites",
+            emptyMessage = "No favorite files or folders yet. Select any item in Explorer and tap More → Add to Favorites.",
+            paths = favoritePaths,
+            isBookmarkMode = false,
+            onOpenPath = { path ->
+                val f = File(path)
+                if (f.isDirectory) {
+                    if (onOpenExplorerAtPath != null) onOpenExplorerAtPath(path)
+                    else onBrowseStorageClick?.invoke()
+                } else {
+                    val res = FileActionHelper.openFile(context, path)
+                    if (!res.isSuccess && res.errorMessage != null) {
+                        coroutineScope.launch { snackbarHostState.showSnackbar(res.errorMessage) }
+                    }
+                }
+            },
+            onRemovePath = { path ->
+                explorerPrefs.removeFavorite(path)
+                favoritePaths = explorerPrefs.getFavorites().toList().sorted()
+            },
+            onDismiss = { showFavoritesDialog = false }
+        )
+    }
+
+    if (showBookmarksDialog) {
+        SavedPathsDialog(
+            title = "Bookmarks",
+            emptyMessage = "No bookmarked folders yet. Tap the star icon inside any folder in Explorer to bookmark it.",
+            paths = bookmarkPaths,
+            isBookmarkMode = true,
+            onOpenPath = { path ->
+                if (onOpenExplorerAtPath != null) onOpenExplorerAtPath(path)
+                else onBrowseStorageClick?.invoke()
+            },
+            onRemovePath = { path ->
+                quickMovePrefs.unpinFolder(path)
+                bookmarkPaths = quickMovePrefs.getPinnedFolders()
+            },
+            onDismiss = { showBookmarksDialog = false }
+        )
+    }
+
+    if (showSettingsDialog) {
+        AppSettingsDialog(
+            currentVersion = currentVersionName,
+            showHiddenFiles = showHiddenFiles,
+            applyToAllFolders = applyToAllFolders,
+            onToggleShowHiddenFiles = { enabled ->
+                showHiddenFiles = enabled
+                explorerPrefs.setShowHiddenFiles(enabled)
+            },
+            onToggleApplyToAllFolders = { enabled ->
+                applyToAllFolders = enabled
+                explorerPrefs.setApplyToAllFolders(enabled)
+            },
+            onCheckForUpdates = { triggerManualUpdateCheck() },
+            onDismiss = { showSettingsDialog = false }
+        )
     }
 
     // Confirmation Dialog before reverting the last organization batch

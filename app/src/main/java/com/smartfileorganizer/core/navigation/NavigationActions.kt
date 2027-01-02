@@ -48,8 +48,8 @@ class NavigationActions(val navController: NavHostController) {
         }
     }
 
-    fun navigateToExplorer() {
-        navController.navigate(AppRoute.EXPLORER) {
+    fun navigateToExplorer(initialPath: String? = null) {
+        navController.navigate(AppRoute.explorerRoute(initialPath)) {
             launchSingleTop = true
         }
     }

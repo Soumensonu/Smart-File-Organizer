@@ -78,6 +78,9 @@ fun AppNavHost(
                         onBrowseStorageClick = {
                             navActions.navigateToExplorer()
                         },
+                        onOpenExplorerAtPath = { targetPath ->
+                            navActions.navigateToExplorer(targetPath)
+                        },
                         onLargeFilesCleanerClick = {
                             navActions.navigateToCleaner()
                         },
@@ -220,8 +223,23 @@ fun AppNavHost(
             )
         }
 
-        composable(AppRoute.EXPLORER) {
+        composable(
+            route = AppRoute.EXPLORER,
+            arguments = listOf(
+                navArgument(AppRoute.ARG_INITIAL_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                    nullable = true
+                }
+            )
+        ) { backStackEntry ->
+            val rawInitPath = backStackEntry.arguments?.getString(AppRoute.ARG_INITIAL_PATH).orEmpty()
+            val decodedInitPath = remember(rawInitPath) {
+                if (rawInitPath.isBlank()) null
+                else runCatching { URLDecoder.decode(rawInitPath, Charsets.UTF_8.name()) }.getOrDefault(rawInitPath)
+            }
             StorageExplorerScreen(
+                initialDirectoryPath = decodedInitPath,
                 onOpenTextEditor = { filePath ->
                     navActions.navigateToTextEditor(filePath)
                 },

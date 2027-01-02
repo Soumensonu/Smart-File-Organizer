@@ -14,7 +14,8 @@ object AppRoute {
     const val ORGANIZE_PREVIEW = "organize_preview"
     const val DUPLICATES = "duplicates"
     const val TRASH = "trash"
-    const val EXPLORER = "explorer"
+    const val ARG_INITIAL_PATH = "initialPath"
+    const val EXPLORER = "explorer?initialPath={$ARG_INITIAL_PATH}"
     const val CLEANER = "cleaner"
     const val WHATSAPP_CLEANER = "whatsapp_cleaner"
     const val ARG_FILE_PATH = "path"
@@ -22,6 +23,15 @@ object AppRoute {
     const val VIDEO_PLAYER = "video_player?path={$ARG_FILE_PATH}"
     const val AUDIO_PLAYER = "audio_player?path={$ARG_FILE_PATH}"
     const val PDF_VIEWER = "pdf_viewer?path={$ARG_FILE_PATH}"
+
+    fun explorerRoute(initialPath: String? = null): String {
+        return if (initialPath.isNullOrBlank()) {
+            "explorer"
+        } else {
+            val encoded = URLEncoder.encode(initialPath, Charsets.UTF_8.name())
+            "explorer?initialPath=$encoded"
+        }
+    }
 
     fun categoryFilesRoute(categoryId: String): String = "category_files/$categoryId"
 

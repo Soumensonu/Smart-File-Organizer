@@ -31,19 +31,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
@@ -97,7 +96,9 @@ import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
 import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
 import com.smartfileorganizer.core.ui.components.FolderPickerDialog
 import com.smartfileorganizer.core.ui.components.OpenAsMimeDialog
+import com.smartfileorganizer.core.ui.components.ProMultiSelectActionBar
 import com.smartfileorganizer.core.ui.components.RenameFileDialog
+import com.smartfileorganizer.core.ui.components.SelectionMoreActionsBottomSheet
 import com.smartfileorganizer.core.ui.components.ThreeDElevatedCard
 import com.smartfileorganizer.core.ui.components.ZipExtractDialog
 import com.smartfileorganizer.core.ui.components.ZipExtractingProgressDialog
@@ -107,10 +108,13 @@ import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
+import com.smartfileorganizer.data.preferences.ExplorerPreferences
 import com.smartfileorganizer.data.scanner.FileScannerRepository
 import com.smartfileorganizer.data.scanner.ScannedFile
 import com.smartfileorganizer.feature.home.getCategoryUiModelById
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -130,6 +134,25 @@ enum class CategoryFileSortOption(val label: String) {
 enum class CategoryViewMode {
     LIST,
     GRID
+}
+
+/**
+ * Sub-filter chips displayed inside the Documents category screen.
+ */
+enum class DocumentSubFilter(val label: String, val extensions: Set<String>) {
+    ALL("All", emptySet()),
+    DOC("DOC", setOf("doc", "docx", "rtf", "odt")),
+    XLS("XLS", setOf("xls", "xlsx", "ods")),
+    PPT("PPT", setOf("ppt", "pptx", "odp")),
+    PDF("PDF", setOf("pdf")),
+    TXT("TXT", setOf("txt", "json", "md", "csv", "xml", "log")),
+    EBOOK("EBOOK", setOf("epub", "mobi", "azw3", "fb2"));
+
+    fun matches(fileName: String): Boolean {
+        if (this == ALL) return true
+        val ext = File(fileName).extension.lowercase(Locale.ROOT)
+        return ext in extensions
+    }
 }
 
 /**
@@ -236,6 +259,16 @@ fun CategoryFilesScreen(
         getCategoryUiModelById(categoryId = categoryId, fileCount = files.size)
     }
 
+    val explorerPrefs = remember(context) { ExplorerPreferences(context) }
+    var showHiddenFiles by remember { mutableStateOf(explorerPrefs.isShowHiddenFiles()) }
+    var favoritePaths by remember { mutableStateOf(explorerPrefs.getFavorites()) }
+    var pinnedTopPaths by remember { mutableStateOf(explorerPrefs.getPinnedTopItems()) }
+    var hiddenListPaths by remember { mutableStateOf(explorerPrefs.getHiddenPaths()) }
+    var showSelectionMoreSheet by remember { mutableStateOf(false) }
+    var selectedDocFilter by rememberSaveable(categoryId) {
+        mutableStateOf(DocumentSubFilter.ALL)
+    }
+
     var searchQuery by rememberSaveable(categoryId) { mutableStateOf("") }
     var selectedSortOption by rememberSaveable(categoryId) {
         mutableStateOf(CategoryFileSortOption.NEWEST_FIRST)
@@ -268,6 +301,8 @@ fun CategoryFilesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    val isDocumentsCategory = categoryId == FileScannerRepository.CATEGORY_DOCUMENTS
+
     // Prune any deleted file IDs from selection set automatically
     val activeFileIds = remember(files) { files.map { it.id }.toSet() }
     val validSelectedIds = remember(selectedFileIds, activeFileIds) {
@@ -287,12 +322,57 @@ fun CategoryFilesScreen(
         files.sumOf { it.sizeBytes }
     }
 
-    val displayedFiles = remember(files, searchQuery, selectedSortOption) {
-        filterAndSortCategoryFiles(
-            files = files,
+    val visibleCategoryFiles = remember(files, showHiddenFiles, hiddenListPaths) {
+        if (showHiddenFiles) {
+            files
+        } else {
+            files.filter { file ->
+                val norm = ExplorerPreferences.normalizePath(file.path)
+                !file.name.startsWith(".") && norm !in hiddenListPaths
+            }
+        }
+    }
+
+    val docFilterCounts = remember(visibleCategoryFiles, isDocumentsCategory) {
+        if (!isDocumentsCategory) {
+            emptyMap()
+        } else {
+            DocumentSubFilter.entries.associateWith { filter ->
+                if (filter == DocumentSubFilter.ALL) {
+                    visibleCategoryFiles.size
+                } else {
+                    visibleCategoryFiles.count { filter.matches(it.name) }
+                }
+            }
+        }
+    }
+
+    val displayedFiles = remember(
+        visibleCategoryFiles,
+        isDocumentsCategory,
+        selectedDocFilter,
+        searchQuery,
+        selectedSortOption,
+        pinnedTopPaths
+    ) {
+        val subFiltered = if (isDocumentsCategory && selectedDocFilter != DocumentSubFilter.ALL) {
+            visibleCategoryFiles.filter { selectedDocFilter.matches(it.name) }
+        } else {
+            visibleCategoryFiles
+        }
+        val sorted = filterAndSortCategoryFiles(
+            files = subFiltered,
             searchQuery = searchQuery,
             sortOption = selectedSortOption
         )
+        if (pinnedTopPaths.isEmpty()) {
+            sorted
+        } else {
+            val (pinned, others) = sorted.partition {
+                ExplorerPreferences.normalizePath(it.path) in pinnedTopPaths
+            }
+            pinned + others
+        }
     }
 
     val selectedFilesList = remember(files, validSelectedIds) {
@@ -523,36 +603,31 @@ fun CategoryFilesScreen(
         },
         bottomBar = {
             if (isMultiSelectMode || validSelectedIds.isNotEmpty()) {
-                CategoryBatchActionBar(
+                ProMultiSelectActionBar(
                     selectedCount = validSelectedIds.size,
-                    selectedSizeBytes = selectedTotalSizeBytes,
-                    onCopySelected = {
+                    canRename = validSelectedIds.size == 1,
+                    testTag = "category_batch_action_bar",
+                    onCopy = {
                         if (selectedFilesList.isNotEmpty()) {
                             folderPickerTarget = FolderPickerActionMode.COPY to selectedFilesList
                         }
                     },
-                    onMoveSelected = {
+                    onCut = {
                         if (selectedFilesList.isNotEmpty()) {
                             folderPickerTarget = FolderPickerActionMode.MOVE to selectedFilesList
                         }
                     },
-                    onZipSelected = {
-                        if (selectedFilesList.isNotEmpty()) {
-                            compressTargetFiles = selectedFilesList
-                        }
-                    },
-                    onShareSelected = {
-                        val paths = selectedFilesList.map { it.path }
-                        val result = FileActionHelper.shareMultipleFiles(context, paths)
-                        if (!result.isSuccess && result.errorMessage != null) {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(result.errorMessage)
-                            }
-                        }
-                    },
-                    onDeleteSelected = {
+                    onDelete = {
                         if (selectedFilesList.isNotEmpty()) {
                             showBatchDeleteConfirmDialog = true
+                        }
+                    },
+                    onRename = {
+                        selectedFilesList.singleOrNull()?.let { renameTargetFile = it }
+                    },
+                    onMore = {
+                        if (selectedFilesList.isNotEmpty()) {
+                            showSelectionMoreSheet = true
                         }
                     }
                 )
@@ -579,6 +654,15 @@ fun CategoryFilesScreen(
                         .widthIn(max = 840.dp)
                         .fillMaxSize()
                 ) {
+                    if (isDocumentsCategory) {
+                        DocumentsSubFilterRow(
+                            selectedFilter = selectedDocFilter,
+                            counts = docFilterCounts,
+                            accentColor = categoryMeta.accentColor,
+                            onSelectFilter = { selectedDocFilter = it }
+                        )
+                    }
+
                     CategorySearchAndSortControls(
                         searchQuery = searchQuery,
                         onSearchQueryChange = { searchQuery = it },
@@ -587,14 +671,25 @@ fun CategoryFilesScreen(
                         onSortOptionSelected = { selectedSortOption = it },
                         accentColor = categoryMeta.accentColor,
                         resultCount = displayedFiles.size,
-                        totalCount = files.size,
+                        totalCount = visibleCategoryFiles.size,
                         isVisualMedia = isVisualMediaCategory
                     )
 
                     if (displayedFiles.isEmpty()) {
                         SearchNoResultsEmptyState(
-                            searchQuery = searchQuery,
-                            onClearSearch = { searchQuery = "" }
+                            searchQuery = if (searchQuery.isNotBlank()) {
+                                searchQuery
+                            } else {
+                                "${selectedDocFilter.label} files"
+                            },
+                            buttonLabel = if (searchQuery.isNotBlank()) "Clear Search" else "Show All Documents",
+                            onClearSearch = {
+                                if (searchQuery.isNotBlank()) {
+                                    searchQuery = ""
+                                } else {
+                                    selectedDocFilter = DocumentSubFilter.ALL
+                                }
+                            }
                         )
                     } else if (viewMode == CategoryViewMode.GRID) {
                         LazyVerticalGrid(
@@ -623,12 +718,15 @@ fun CategoryFilesScreen(
                                 contentType = { _, _ -> "file_grid_item" }
                             ) { _, file ->
                                 val isSelected = file.id in validSelectedIds
+                                val normPath = ExplorerPreferences.normalizePath(file.path)
                                 ScannedFileGridCard(
                                     file = file,
                                     categoryIcon = categoryMeta.icon,
                                     accentColor = categoryMeta.accentColor,
                                     isMultiSelectMode = isMultiSelectMode,
                                     isSelected = isSelected,
+                                    isFavorite = normPath in favoritePaths,
+                                    isPinnedToTop = normPath in pinnedTopPaths,
                                     onCardClick = {
                                         if (isMultiSelectMode) {
                                             toggleFileSelection(file.id)
@@ -668,6 +766,7 @@ fun CategoryFilesScreen(
                                 contentType = { _, _ -> "file_list_item" }
                             ) { _, file ->
                                 val isSelected = file.id in validSelectedIds
+                                val normPath = ExplorerPreferences.normalizePath(file.path)
                                 ScannedFileListItem(
                                     file = file,
                                     categoryIcon = categoryMeta.icon,
@@ -675,6 +774,8 @@ fun CategoryFilesScreen(
                                     isMultiSelectMode = isMultiSelectMode,
                                     isSelected = isSelected,
                                     isVisualMedia = isVisualMediaCategory,
+                                    isFavorite = normPath in favoritePaths,
+                                    isPinnedToTop = normPath in pinnedTopPaths,
                                     onPrimaryClick = {
                                         if (isMultiSelectMode) {
                                             toggleFileSelection(file.id)
@@ -967,6 +1068,120 @@ fun CategoryFilesScreen(
         )
     }
 
+    if (showSelectionMoreSheet && selectedFilesList.isNotEmpty()) {
+        val selectedPaths = selectedFilesList.map { ExplorerPreferences.normalizePath(it.path) }
+        val allFavorited = selectedPaths.all { it in favoritePaths }
+        val allPinnedToTop = selectedPaths.all { it in pinnedTopPaths }
+        val allHidden = selectedFilesList.all { file ->
+            file.name.startsWith(".") || ExplorerPreferences.normalizePath(file.path) in hiddenListPaths
+        }
+
+        SelectionMoreActionsBottomSheet(
+            selectedCount = selectedFilesList.size,
+            allFavorited = allFavorited,
+            allPinnedToTop = allPinnedToTop,
+            allHidden = allHidden,
+            onCompressZip = {
+                compressTargetFiles = selectedFilesList
+            },
+            onMoveTo = {
+                folderPickerTarget = FolderPickerActionMode.MOVE to selectedFilesList
+            },
+            onCopyTo = {
+                folderPickerTarget = FolderPickerActionMode.COPY to selectedFilesList
+            },
+            onShare = {
+                val paths = selectedFilesList.map { it.path }
+                val res = FileActionHelper.shareMultipleFiles(context, paths)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(res.errorMessage)
+                    }
+                }
+            },
+            onToggleFavorite = {
+                if (allFavorited) {
+                    selectedFilesList.forEach { explorerPrefs.removeFavorite(it.path) }
+                } else {
+                    explorerPrefs.addFavorites(selectedFilesList.map { it.path })
+                }
+                favoritePaths = explorerPrefs.getFavorites()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (allFavorited) "Removed from Favorites" else "Added to Favorites"
+                    )
+                }
+            },
+            onTogglePinToTop = {
+                if (allPinnedToTop) {
+                    selectedFilesList.forEach { explorerPrefs.removePinToTop(it.path) }
+                } else {
+                    explorerPrefs.addPinsToTop(selectedFilesList.map { it.path })
+                }
+                pinnedTopPaths = explorerPrefs.getPinnedTopItems()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (allPinnedToTop) "Unpinned from top" else "Pinned to top"
+                    )
+                }
+            },
+            onToggleHide = {
+                val targets = selectedFilesList
+                coroutineScope.launch {
+                    var changed = 0
+                    withContext(Dispatchers.IO) {
+                        targets.forEach { file ->
+                            val norm = ExplorerPreferences.normalizePath(file.path)
+                            if (allHidden) {
+                                if (file.name.startsWith(".") && file.name.length > 1) {
+                                    val unhiddenName = file.name.removePrefix(".")
+                                    val res = fileOpsRepository.renameFile(context, file.path, unhiddenName)
+                                    if (res.isSuccess) changed++
+                                }
+                                explorerPrefs.removeHiddenPath(norm)
+                                changed++
+                            } else {
+                                val dotName = if (file.name.startsWith(".")) file.name else ".${file.name}"
+                                val res = fileOpsRepository.renameFile(context, file.path, dotName)
+                                if (res.isSuccess) {
+                                    changed++
+                                } else {
+                                    explorerPrefs.addHiddenPath(norm)
+                                    changed++
+                                }
+                            }
+                        }
+                    }
+                    hiddenListPaths = explorerPrefs.getHiddenPaths()
+                    showHiddenFiles = explorerPrefs.isShowHiddenFiles()
+                    selectedFileIds = emptySet()
+                    isMultiSelectMode = false
+                    onRefreshScan()
+                    snackbarHostState.showSnackbar(
+                        if (allHidden) {
+                            "Unhidden ${targets.size} item(s)"
+                        } else if (changed > 0) {
+                            "Hidden ${targets.size} item(s)"
+                        } else {
+                            "Could not hide selected items"
+                        }
+                    )
+                }
+            },
+            onProperties = if (selectedFilesList.size == 1) {
+                {
+                    val single = selectedFilesList.first()
+                    coroutineScope.launch {
+                        activeFileProperties = fileOpsRepository.getFileProperties(single.path)
+                    }
+                }
+            } else {
+                null
+            },
+            onDismiss = { showSelectionMoreSheet = false }
+        )
+    }
+
     // Single-file Delete Confirmation AlertDialog (preserves existing testTags)
     filePendingSingleDeletion?.let { targetFile ->
         AlertDialog(
@@ -1200,6 +1415,50 @@ fun CategoryFilesScreen(
 }
 
 @Composable
+private fun DocumentsSubFilterRow(
+    selectedFilter: DocumentSubFilter,
+    counts: Map<DocumentSubFilter, Int>,
+    accentColor: Color,
+    onSelectFilter: (DocumentSubFilter) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp)
+            .testTag("documents_sub_filter_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DocumentSubFilter.entries.forEach { filter ->
+            val selected = filter == selectedFilter
+            val count = counts[filter] ?: 0
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectFilter(filter) },
+                label = {
+                    Text(
+                        text = if (count > 0 || filter == DocumentSubFilter.ALL) {
+                            "${filter.label} ($count)"
+                        } else {
+                            filter.label
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = accentColor.copy(alpha = 0.2f),
+                    selectedLabelColor = accentColor
+                ),
+                modifier = Modifier.testTag("doc_filter_chip_${filter.name.lowercase(Locale.ROOT)}")
+            )
+        }
+    }
+}
+
+@Composable
 private fun CategorySearchAndSortControls(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -1316,6 +1575,8 @@ private fun ScannedFileGridCard(
     accentColor: Color,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isFavorite: Boolean,
+    isPinnedToTop: Boolean,
     onCardClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     onToggleSelect: () -> Unit,
@@ -1385,23 +1646,61 @@ private fun ScannedFileGridCard(
                     )
                 }
 
-                // Top-right full-screen uncropped preview indicator badge for photos/videos
-                if (isVisualMedia) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Fullscreen,
-                            contentDescription = "Open full uncropped preview",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                // Top-right badge indicators (favorite / pin / preview)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPinnedToTop) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = "Pinned to top",
+                                tint = Color(0xFFA78BFA),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    if (isFavorite) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = "Favorite",
+                                tint = Color(0xFFEC4899),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    if (isVisualMedia) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.48f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fullscreen,
+                                contentDescription = "Open full uncropped preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1474,6 +1773,8 @@ private fun ScannedFileListItem(
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     isVisualMedia: Boolean,
+    isFavorite: Boolean,
+    isPinnedToTop: Boolean,
     onPrimaryClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleSelect: () -> Unit,
@@ -1539,14 +1840,36 @@ private fun ScannedFileListItem(
             Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = file.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isPinnedToTop) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned to top",
+                            tint = Color(0xFF8B5CF6),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = "Favorite",
+                            tint = Color(0xFFEC4899),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -1620,122 +1943,9 @@ private fun ScannedFileListItem(
 }
 
 @Composable
-private fun CategoryBatchActionBar(
-    selectedCount: Int,
-    selectedSizeBytes: Long,
-    onCopySelected: () -> Unit,
-    onMoveSelected: () -> Unit,
-    onZipSelected: () -> Unit,
-    onShareSelected: () -> Unit,
-    onDeleteSelected: () -> Unit
-) {
-    Surface(
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("category_batch_action_bar")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onCopySelected,
-                    enabled = selectedCount > 0,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("batch_copy_selected_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy")
-                }
-
-                FilledTonalButton(
-                    onClick = onMoveSelected,
-                    enabled = selectedCount > 0,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("batch_move_selected_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Move")
-                }
-
-                FilledTonalButton(
-                    onClick = onZipSelected,
-                    enabled = selectedCount > 0,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("batch_zip_selected_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderZip,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("ZIP")
-                }
-
-                FilledTonalButton(
-                    onClick = onShareSelected,
-                    enabled = selectedCount > 0,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("batch_share_selected_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share")
-                }
-
-                Button(
-                    onClick = onDeleteSelected,
-                    enabled = selectedCount > 0,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("batch_delete_selected_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete ($selectedCount • ${FileScannerRepository.formatFileSize(selectedSizeBytes)})")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SearchNoResultsEmptyState(
     searchQuery: String,
+    buttonLabel: String = "Clear Search",
     onClearSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1778,7 +1988,7 @@ private fun SearchNoResultsEmptyState(
             onClick = onClearSearch,
             modifier = Modifier.testTag("clear_search_empty_button")
         ) {
-            Text("Clear Search")
+            Text(buttonLabel)
         }
     }
 }

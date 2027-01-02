@@ -43,7 +43,8 @@ class FileScannerRepository {
             "mp3", "wav", "flac", "m4a", "aac", "ogg"
         )
         private val DOCUMENT_EXTENSIONS = setOf(
-            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv"
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+            "txt", "csv", "json", "md", "epub", "mobi"
         )
         private val APK_EXTENSIONS = setOf(
             "apk", "apks", "xapk"
