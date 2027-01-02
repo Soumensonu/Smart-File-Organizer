@@ -18,6 +18,7 @@ object AppRoute {
     const val EXPLORER = "explorer?initialPath={$ARG_INITIAL_PATH}"
     const val CLEANER = "cleaner"
     const val WHATSAPP_CLEANER = "whatsapp_cleaner"
+    const val RECENT_FILES = "recent_files"
     const val ARG_FILE_PATH = "path"
     const val TEXT_EDITOR = "text_editor?path={$ARG_FILE_PATH}"
     const val VIDEO_PLAYER = "video_player?path={$ARG_FILE_PATH}"

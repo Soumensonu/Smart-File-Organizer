@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.VideoFile
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.smartfileorganizer.core.utils.OpenAsMimeCategory
+import com.smartfileorganizer.data.crypto.FileEncryptionManager
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
 import java.io.File
@@ -75,6 +78,7 @@ fun FileMoreActionsDialog(
     fileName: String,
     isDirectory: Boolean = false,
     isZipFile: Boolean = fileName.lowercase(Locale.ROOT).endsWith(".zip"),
+    isEncryptedFile: Boolean = FileEncryptionManager.isEncryptedFile(fileName),
     onEditTextClick: (() -> Unit)? = null,
     onOpenAsClick: (() -> Unit)? = null,
     onCopyToClick: () -> Unit,
@@ -82,6 +86,8 @@ fun FileMoreActionsDialog(
     onRenameClick: () -> Unit,
     onCompressToZipClick: () -> Unit,
     onExtractZipClick: (() -> Unit)? = null,
+    onEncryptClick: (() -> Unit)? = null,
+    onDecryptClick: (() -> Unit)? = null,
     onPropertiesClick: () -> Unit,
     onShareClick: (() -> Unit)? = null,
     onMoveToTrashClick: () -> Unit,
@@ -203,6 +209,34 @@ fun FileMoreActionsDialog(
                         onClick = {
                             onDismiss()
                             onExtractZipClick()
+                        }
+                    )
+                }
+
+                if (!isDirectory && !isEncryptedFile && onEncryptClick != null) {
+                    FileActionMenuRow(
+                        icon = Icons.Default.Lock,
+                        label = "Encrypt (Lock)",
+                        subtitle = "Protect file with AES-256-GCM password",
+                        tint = Color(0xFF3B82F6),
+                        testTag = "menu_action_encrypt",
+                        onClick = {
+                            onDismiss()
+                            onEncryptClick()
+                        }
+                    )
+                }
+
+                if (!isDirectory && isEncryptedFile && onDecryptClick != null) {
+                    FileActionMenuRow(
+                        icon = Icons.Default.LockOpen,
+                        label = "Decrypt (Unlock)",
+                        subtitle = "Restore encrypted .sfoenc file",
+                        tint = Color(0xFF10B981),
+                        testTag = "menu_action_decrypt",
+                        onClick = {
+                            onDismiss()
+                            onDecryptClick()
                         }
                     )
                 }

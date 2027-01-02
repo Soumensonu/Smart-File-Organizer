@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -331,6 +333,8 @@ fun SelectionMoreActionsBottomSheet(
     onToggleFavorite: () -> Unit,
     onTogglePinToTop: () -> Unit,
     onToggleHide: () -> Unit,
+    onEncrypt: (() -> Unit)? = null,
+    onDecrypt: (() -> Unit)? = null,
     onProperties: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -432,6 +436,30 @@ fun SelectionMoreActionsBottomSheet(
                     onToggleHide()
                 }
             )
+            if (onEncrypt != null) {
+                SheetActionItem(
+                    icon = Icons.Default.Lock,
+                    label = "Encrypt (Lock)",
+                    tint = Color(0xFF3B82F6),
+                    testTag = "more_sheet_encrypt",
+                    onClick = {
+                        onDismiss()
+                        onEncrypt()
+                    }
+                )
+            }
+            if (onDecrypt != null) {
+                SheetActionItem(
+                    icon = Icons.Default.LockOpen,
+                    label = "Decrypt (Unlock)",
+                    tint = Color(0xFF10B981),
+                    testTag = "more_sheet_decrypt",
+                    onClick = {
+                        onDismiss()
+                        onDecrypt()
+                    }
+                )
+            }
             if (onProperties != null) {
                 SheetActionItem(
                     icon = Icons.Default.Info,

@@ -91,6 +91,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.smartfileorganizer.core.ui.components.CompressZipDialog
+import com.smartfileorganizer.core.ui.components.CryptoProgressDialog
+import com.smartfileorganizer.core.ui.components.DecryptFileDialog
+import com.smartfileorganizer.core.ui.components.EncryptFileDialog
 import com.smartfileorganizer.core.ui.components.FileMoreActionsDialog
 import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
 import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
@@ -106,6 +109,7 @@ import com.smartfileorganizer.core.ui.components.galleryDragSelect
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
+import com.smartfileorganizer.data.crypto.FileEncryptionManager
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
 import com.smartfileorganizer.data.preferences.ExplorerPreferences
@@ -298,6 +302,12 @@ fun CategoryFilesScreen(
     var extractingCount by remember { mutableIntStateOf(0) }
     var extractingCurrentEntry by remember { mutableStateOf("") }
 
+    var encryptTargetFiles by remember { mutableStateOf<List<ScannedFile>?>(null) }
+    var decryptTargetFiles by remember { mutableStateOf<List<ScannedFile>?>(null) }
+    var activeCryptoIsEncrypt by remember { mutableStateOf(true) }
+    var activeCryptoFileName by remember { mutableStateOf<String?>(null) }
+    var activeCryptoProgress by remember { mutableStateOf(0f) }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -398,6 +408,9 @@ fun CategoryFilesScreen(
 
     fun openFileSmart(file: ScannedFile) {
         when {
+            FileEncryptionManager.isEncryptedFile(file.name) -> {
+                decryptTargetFiles = listOf(file)
+            }
             FileOperationsRepository.isVideoFile(file.name) && onOpenVideoPlayer != null -> {
                 onOpenVideoPlayer(file.path)
             }
@@ -890,6 +903,16 @@ fun CategoryFilesScreen(
             } else {
                 null
             },
+            onEncryptClick = if (!FileEncryptionManager.isEncryptedFile(file.name)) {
+                { encryptTargetFiles = listOf(file) }
+            } else {
+                null
+            },
+            onDecryptClick = if (FileEncryptionManager.isEncryptedFile(file.name)) {
+                { decryptTargetFiles = listOf(file) }
+            } else {
+                null
+            },
             onPropertiesClick = {
                 coroutineScope.launch {
                     activeFileProperties = fileOpsRepository.getFileProperties(file.path)
@@ -1168,6 +1191,12 @@ fun CategoryFilesScreen(
                     )
                 }
             },
+            onEncrypt = selectedFilesList.filter { !FileEncryptionManager.isEncryptedFile(it.name) }
+                .takeIf { it.isNotEmpty() }
+                ?.let { encryptable -> { encryptTargetFiles = encryptable } },
+            onDecrypt = selectedFilesList.filter { FileEncryptionManager.isEncryptedFile(it.name) }
+                .takeIf { it.isNotEmpty() }
+                ?.let { decryptable -> { decryptTargetFiles = decryptable } },
             onProperties = if (selectedFilesList.size == 1) {
                 {
                     val single = selectedFilesList.first()
@@ -1179,6 +1208,103 @@ fun CategoryFilesScreen(
                 null
             },
             onDismiss = { showSelectionMoreSheet = false }
+        )
+    }
+
+    encryptTargetFiles?.let { targets ->
+        val display = if (targets.size == 1) targets.first().name else "${targets.size} selected files"
+        EncryptFileDialog(
+            targetDisplayName = display,
+            itemCount = targets.size,
+            onConfirmEncrypt = { passwordChars, deleteOriginal ->
+                encryptTargetFiles = null
+                activeCryptoIsEncrypt = true
+                coroutineScope.launch {
+                    var successCount = 0
+                    var lastMessage = ""
+                    try {
+                        targets.forEach { target ->
+                            activeCryptoFileName = target.name
+                            activeCryptoProgress = 0f
+                            val res = FileEncryptionManager.encryptFile(
+                                context = context,
+                                inputPath = target.path,
+                                password = passwordChars.clone(),
+                                deleteOriginal = deleteOriginal,
+                                onProgress = { p -> activeCryptoProgress = p }
+                            )
+                            if (res.isSuccess) successCount++
+                            lastMessage = res.message
+                        }
+                    } finally {
+                        java.util.Arrays.fill(passwordChars, '\u0000')
+                        activeCryptoFileName = null
+                    }
+                    if (successCount > 0) {
+                        selectedFileIds = emptySet()
+                        isMultiSelectMode = false
+                        onRefreshScan()
+                    }
+                    snackbarHostState.showSnackbar(
+                        if (targets.size == 1) lastMessage
+                        else "Locked $successCount of ${targets.size} file(s)."
+                    )
+                }
+            },
+            onDismiss = { encryptTargetFiles = null }
+        )
+    }
+
+    decryptTargetFiles?.let { targets ->
+        val display = if (targets.size == 1) targets.first().name else "${targets.size} encrypted files"
+        DecryptFileDialog(
+            targetDisplayName = display,
+            itemCount = targets.size,
+            onConfirmDecrypt = { passwordChars, deleteEncrypted ->
+                decryptTargetFiles = null
+                activeCryptoIsEncrypt = false
+                coroutineScope.launch {
+                    var successCount = 0
+                    var lastMessage = ""
+                    try {
+                        targets.forEach { target ->
+                            activeCryptoFileName = target.name
+                            activeCryptoProgress = 0f
+                            val res = FileEncryptionManager.decryptFile(
+                                context = context,
+                                inputPath = target.path,
+                                password = passwordChars.clone(),
+                                deleteEncryptedAfterSuccess = deleteEncrypted,
+                                onProgress = { p -> activeCryptoProgress = p }
+                            )
+                            if (res.isSuccess) successCount++
+                            lastMessage = res.message
+                        }
+                    } finally {
+                        java.util.Arrays.fill(passwordChars, '\u0000')
+                        activeCryptoFileName = null
+                    }
+                    if (successCount > 0) {
+                        selectedFileIds = emptySet()
+                        isMultiSelectMode = false
+                        onRefreshScan()
+                    }
+                    snackbarHostState.showSnackbar(
+                        if (targets.size == 1) lastMessage
+                        else if (successCount == 0) lastMessage
+                        else "Unlocked $successCount of ${targets.size} file(s)."
+                    )
+                }
+            },
+            onDismiss = { decryptTargetFiles = null }
+        )
+    }
+
+    activeCryptoFileName?.let { activeName ->
+        CryptoProgressDialog(
+            isEncrypting = activeCryptoIsEncrypt,
+            fileName = activeName,
+            progress = activeCryptoProgress
         )
     }
 

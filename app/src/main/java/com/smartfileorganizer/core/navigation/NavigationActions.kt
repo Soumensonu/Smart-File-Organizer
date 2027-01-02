@@ -66,6 +66,12 @@ class NavigationActions(val navController: NavHostController) {
         }
     }
 
+    fun navigateToRecentFiles() {
+        navController.navigate(AppRoute.RECENT_FILES) {
+            launchSingleTop = true
+        }
+    }
+
     fun navigateToTextEditor(filePath: String) {
         navController.navigate(AppRoute.textEditorRoute(filePath)) {
             launchSingleTop = true

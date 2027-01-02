@@ -29,6 +29,7 @@ import com.smartfileorganizer.feature.media.InAppAudioPlayerScreen
 import com.smartfileorganizer.feature.media.InAppVideoPlayerScreen
 import com.smartfileorganizer.feature.organize.OrganizePreviewScreen
 import com.smartfileorganizer.feature.organize.OrganizeViewModel
+import com.smartfileorganizer.feature.recent.RecentFilesScreen
 import com.smartfileorganizer.feature.trash.TrashScreen
 import com.smartfileorganizer.feature.whatsapp.WhatsAppCleanerScreen
 import java.net.URLDecoder
@@ -89,6 +90,22 @@ fun AppNavHost(
                         },
                         onRecycleBinClick = {
                             navActions.navigateToTrash()
+                        },
+                        onRecentFilesClick = {
+                            navActions.navigateToRecentFiles()
+                        },
+                        onOpenTextEditor = { filePath ->
+                            navActions.navigateToTextEditor(filePath)
+                        },
+                        onOpenVideoPlayer = { filePath ->
+                            navActions.navigateToVideoPlayer(filePath)
+                        },
+                        onOpenAudioPlayer = { startPath, playlist ->
+                            AudioPlaybackService.playPlaylist(context, playlist, startPath)
+                            navActions.navigateToAudioPlayer(startPath)
+                        },
+                        onOpenPdfViewer = { filePath ->
+                            navActions.navigateToPdfViewer(filePath)
                         },
                         lastMovedRecords = organizeUiState.lastMovedRecords,
                         isUndoingOrganization = organizeUiState.isUndoing,
@@ -290,6 +307,38 @@ fun AppNavHost(
                 },
                 onBackClick = {
                     navActions.navigateBack()
+                }
+            )
+        }
+
+        composable(AppRoute.RECENT_FILES) {
+            val allFiles = remember(homeUiState.scannedFilesByCategory) {
+                homeUiState.scannedFilesByCategory.values.flatten()
+            }
+            RecentFilesScreen(
+                allScannedFiles = allFiles,
+                onBackClick = { navActions.navigateBack() },
+                onDeleteFile = { file, onResult ->
+                    homeViewModel.deleteScannedFile(file, onResult)
+                },
+                onMoveFileToTrash = { file, onResult ->
+                    homeViewModel.moveScannedFileToTrash(context, file, onResult)
+                },
+                onOpenTextEditor = { filePath ->
+                    navActions.navigateToTextEditor(filePath)
+                },
+                onOpenVideoPlayer = { filePath ->
+                    navActions.navigateToVideoPlayer(filePath)
+                },
+                onOpenAudioPlayer = { startPath, playlist ->
+                    AudioPlaybackService.playPlaylist(context, playlist, startPath)
+                    navActions.navigateToAudioPlayer(startPath)
+                },
+                onOpenPdfViewer = { filePath ->
+                    navActions.navigateToPdfViewer(filePath)
+                },
+                onRefreshScan = {
+                    homeViewModel.scanFiles()
                 }
             )
         }

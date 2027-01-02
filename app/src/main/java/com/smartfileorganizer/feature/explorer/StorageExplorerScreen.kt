@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PushPin
@@ -96,6 +97,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.smartfileorganizer.core.ui.components.CompressZipDialog
 import com.smartfileorganizer.core.ui.components.CreateNewFileDialog
+import com.smartfileorganizer.core.ui.components.CryptoProgressDialog
+import com.smartfileorganizer.core.ui.components.DecryptFileDialog
+import com.smartfileorganizer.core.ui.components.EncryptFileDialog
 import com.smartfileorganizer.core.ui.components.FileMoreActionsDialog
 import com.smartfileorganizer.core.ui.components.FilePropertiesDialog
 import com.smartfileorganizer.core.ui.components.FolderPickerActionMode
@@ -114,6 +118,7 @@ import com.smartfileorganizer.core.ui.components.galleryDragSelect
 import com.smartfileorganizer.core.utils.FileActionHelper
 import com.smartfileorganizer.core.utils.FileThumbnailView
 import com.smartfileorganizer.core.utils.MediaThumbnailLoader
+import com.smartfileorganizer.data.crypto.FileEncryptionManager
 import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.fileops.FilePropertiesInfo
 import com.smartfileorganizer.data.preferences.ExplorerIconSize
@@ -222,6 +227,12 @@ fun StorageExplorerScreen(
     var extractingZipName by remember { mutableStateOf<String?>(null) }
     var extractingCount by remember { mutableIntStateOf(0) }
     var extractingCurrentEntry by remember { mutableStateOf("") }
+
+    var encryptTargetEntries by remember { mutableStateOf<List<StorageDirectoryEntry>?>(null) }
+    var decryptTargetEntries by remember { mutableStateOf<List<StorageDirectoryEntry>?>(null) }
+    var activeCryptoIsEncrypt by remember { mutableStateOf(true) }
+    var activeCryptoFileName by remember { mutableStateOf<String?>(null) }
+    var activeCryptoProgress by remember { mutableStateOf(0f) }
 
     var isMultiSelectMode by remember { mutableStateOf(false) }
     var selectedEntryPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -361,6 +372,9 @@ fun StorageExplorerScreen(
         }
         val sf = entry.scannedFile
         when {
+            FileEncryptionManager.isEncryptedFile(entry.name) -> {
+                decryptTargetEntries = listOf(entry)
+            }
             FileOperationsRepository.isVideoFile(entry.name) && onOpenVideoPlayer != null -> {
                 onOpenVideoPlayer(entry.path)
             }
@@ -944,6 +958,16 @@ fun StorageExplorerScreen(
             } else {
                 null
             },
+            onEncryptClick = if (!entry.isDirectory && !FileEncryptionManager.isEncryptedFile(entry.name)) {
+                { encryptTargetEntries = listOf(entry) }
+            } else {
+                null
+            },
+            onDecryptClick = if (!entry.isDirectory && FileEncryptionManager.isEncryptedFile(entry.name)) {
+                { decryptTargetEntries = listOf(entry) }
+            } else {
+                null
+            },
             onPropertiesClick = {
                 coroutineScope.launch {
                     activeProperties = fileOpsRepository.getFileProperties(entry.path)
@@ -1446,6 +1470,12 @@ fun StorageExplorerScreen(
                     )
                 }
             },
+            onEncrypt = selectedList.filter { !it.isDirectory && !FileEncryptionManager.isEncryptedFile(it.name) }
+                .takeIf { it.isNotEmpty() }
+                ?.let { encryptable -> { encryptTargetEntries = encryptable } },
+            onDecrypt = selectedList.filter { !it.isDirectory && FileEncryptionManager.isEncryptedFile(it.name) }
+                .takeIf { it.isNotEmpty() }
+                ?.let { decryptable -> { decryptTargetEntries = decryptable } },
             onProperties = if (selectedList.size == 1) {
                 {
                     coroutineScope.launch {
@@ -1454,6 +1484,105 @@ fun StorageExplorerScreen(
                 }
             } else null,
             onDismiss = { showSelectionMoreSheet = false }
+        )
+    }
+
+    encryptTargetEntries?.let { targets ->
+        val display = if (targets.size == 1) targets.first().name else "${targets.size} selected files"
+        EncryptFileDialog(
+            targetDisplayName = display,
+            itemCount = targets.size,
+            onConfirmEncrypt = { passwordChars, deleteOriginal ->
+                encryptTargetEntries = null
+                activeCryptoIsEncrypt = true
+                coroutineScope.launch {
+                    var successCount = 0
+                    var lastMessage = ""
+                    try {
+                        targets.forEach { target ->
+                            activeCryptoFileName = target.name
+                            activeCryptoProgress = 0f
+                            val res = FileEncryptionManager.encryptFile(
+                                context = context,
+                                inputPath = target.path,
+                                password = passwordChars.clone(),
+                                deleteOriginal = deleteOriginal,
+                                onProgress = { p -> activeCryptoProgress = p }
+                            )
+                            if (res.isSuccess) successCount++
+                            lastMessage = res.message
+                        }
+                    } finally {
+                        java.util.Arrays.fill(passwordChars, '\u0000')
+                        activeCryptoFileName = null
+                    }
+                    if (successCount > 0) {
+                        selectedEntryPaths = emptySet()
+                        isMultiSelectMode = false
+                        refreshTrigger++
+                        onStorageMutated()
+                    }
+                    snackbarHostState.showSnackbar(
+                        if (targets.size == 1) lastMessage
+                        else "Locked $successCount of ${targets.size} file(s)."
+                    )
+                }
+            },
+            onDismiss = { encryptTargetEntries = null }
+        )
+    }
+
+    decryptTargetEntries?.let { targets ->
+        val display = if (targets.size == 1) targets.first().name else "${targets.size} encrypted files"
+        DecryptFileDialog(
+            targetDisplayName = display,
+            itemCount = targets.size,
+            onConfirmDecrypt = { passwordChars, deleteEncrypted ->
+                decryptTargetEntries = null
+                activeCryptoIsEncrypt = false
+                coroutineScope.launch {
+                    var successCount = 0
+                    var lastMessage = ""
+                    try {
+                        targets.forEach { target ->
+                            activeCryptoFileName = target.name
+                            activeCryptoProgress = 0f
+                            val res = FileEncryptionManager.decryptFile(
+                                context = context,
+                                inputPath = target.path,
+                                password = passwordChars.clone(),
+                                deleteEncryptedAfterSuccess = deleteEncrypted,
+                                onProgress = { p -> activeCryptoProgress = p }
+                            )
+                            if (res.isSuccess) successCount++
+                            lastMessage = res.message
+                        }
+                    } finally {
+                        java.util.Arrays.fill(passwordChars, '\u0000')
+                        activeCryptoFileName = null
+                    }
+                    if (successCount > 0) {
+                        selectedEntryPaths = emptySet()
+                        isMultiSelectMode = false
+                        refreshTrigger++
+                        onStorageMutated()
+                    }
+                    snackbarHostState.showSnackbar(
+                        if (targets.size == 1) lastMessage
+                        else if (successCount == 0) lastMessage
+                        else "Unlocked $successCount of ${targets.size} file(s)."
+                    )
+                }
+            },
+            onDismiss = { decryptTargetEntries = null }
+        )
+    }
+
+    activeCryptoFileName?.let { activeName ->
+        CryptoProgressDialog(
+            isEncrypting = activeCryptoIsEncrypt,
+            fileName = activeName,
+            progress = activeCryptoProgress
         )
     }
 }
@@ -1525,6 +1654,15 @@ private fun ExplorerEntryRow(
                     orbSize = visualSize,
                     iconSize = visualSize * 0.52f,
                     cornerRadius = cornerRadius
+                )
+            } else if (FileEncryptionManager.isEncryptedFile(entry.name)) {
+                ThreeDIconOrb(
+                    icon = Icons.Default.Lock,
+                    accentColor = Color(0xFF3B82F6),
+                    orbSize = visualSize,
+                    iconSize = visualSize * 0.48f,
+                    cornerRadius = cornerRadius,
+                    contentDescription = "Encrypted file"
                 )
             } else {
                 val sf = entry.scannedFile
@@ -1678,6 +1816,15 @@ private fun ExplorerEntryGridCard(
                         orbSize = orbSize,
                         iconSize = orbSize * 0.5f,
                         cornerRadius = 16.dp
+                    )
+                } else if (FileEncryptionManager.isEncryptedFile(entry.name)) {
+                    ThreeDIconOrb(
+                        icon = Icons.Default.Lock,
+                        accentColor = Color(0xFF3B82F6),
+                        orbSize = orbSize,
+                        iconSize = orbSize * 0.48f,
+                        cornerRadius = 16.dp,
+                        contentDescription = "Encrypted file"
                     )
                 } else {
                     val sf = entry.scannedFile

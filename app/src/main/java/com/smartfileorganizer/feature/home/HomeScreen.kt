@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,11 +100,14 @@ import com.smartfileorganizer.core.update.InstallLaunchResult
 import com.smartfileorganizer.core.update.UpdateCheckResult
 import com.smartfileorganizer.core.update.UpdateInfo
 import com.smartfileorganizer.core.utils.FileActionHelper
+import com.smartfileorganizer.data.fileops.FileOperationsRepository
 import com.smartfileorganizer.data.organizer.MovedFileRecord
 import com.smartfileorganizer.data.organizer.OrganizationResult
 import com.smartfileorganizer.data.preferences.ExplorerPreferences
 import com.smartfileorganizer.data.preferences.QuickMovePreferences
 import com.smartfileorganizer.data.scanner.FileScannerRepository
+import com.smartfileorganizer.data.scanner.ScannedFile
+import com.smartfileorganizer.feature.recent.filterRecentFiles
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -269,6 +273,11 @@ fun HomeScreen(
     onLargeFilesCleanerClick: (() -> Unit)? = null,
     onWhatsAppCleanerClick: (() -> Unit)? = null,
     onRecycleBinClick: (() -> Unit)? = null,
+    onRecentFilesClick: (() -> Unit)? = null,
+    onOpenTextEditor: ((String) -> Unit)? = null,
+    onOpenVideoPlayer: ((String) -> Unit)? = null,
+    onOpenAudioPlayer: ((startPath: String, playlist: List<String>) -> Unit)? = null,
+    onOpenPdfViewer: ((String) -> Unit)? = null,
     lastMovedRecords: List<MovedFileRecord> = emptyList(),
     isUndoingOrganization: Boolean = false,
     onUndoLastOrganization: (((OrganizationResult) -> Unit) -> Unit)? = null,
@@ -285,6 +294,7 @@ fun HomeScreen(
     var bookmarkPaths by remember { mutableStateOf(quickMovePrefs.getPinnedFolders()) }
     var showFavoritesDialog by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showAddBookmarkDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
 
     var hasCheckedForUpdates by rememberSaveable { mutableStateOf(false) }
@@ -324,10 +334,37 @@ fun HomeScreen(
     val categories = remember(countsByCategory) {
         getInitialCategories(countsByCategory)
     }
+    val allRecentFiles = remember(uiState.scannedFilesByCategory) {
+        filterRecentFiles(uiState.scannedFilesByCategory.values.flatten())
+    }
+    val previewRecentFiles = remember(allRecentFiles) {
+        allRecentFiles.take(5)
+    }
+    val displayBookmarkPaths = remember(bookmarkPaths) {
+        resolveHomeBookmarkPaths(bookmarkPaths)
+    }
 
     var showUndoConfirmationDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    fun openRecentFileSmart(file: ScannedFile) {
+        when {
+            FileOperationsRepository.isVideoFile(file.name) && onOpenVideoPlayer != null -> onOpenVideoPlayer(file.path)
+            FileOperationsRepository.isAudioFile(file.name) && onOpenAudioPlayer != null -> {
+                val playlist = allRecentFiles.filter { FileOperationsRepository.isAudioFile(it.name) }.map { it.path }
+                onOpenAudioPlayer(file.path, playlist.ifEmpty { listOf(file.path) })
+            }
+            FileOperationsRepository.isPdfFile(file.name) && onOpenPdfViewer != null -> onOpenPdfViewer(file.path)
+            FileOperationsRepository.isEditableTextFile(file.name) && onOpenTextEditor != null -> onOpenTextEditor(file.path)
+            else -> {
+                val res = FileActionHelper.openFile(context, file.path)
+                if (!res.isSuccess && res.errorMessage != null) {
+                    coroutineScope.launch { snackbarHostState.showSnackbar(res.errorMessage) }
+                }
+            }
+        }
+    }
 
     fun triggerManualUpdateCheck() {
         if (isCheckingForUpdates) return
@@ -423,11 +460,13 @@ fun HomeScreen(
                             Text(
                                 text = "Smart File Organizer",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Keep your storage clean and organized",
+                                text = "Clean, fast, and organized storage",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.SansSerif,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -528,14 +567,14 @@ fun HomeScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(3),
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .testTag("categories_grid"),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // 3D Storage Overview Hero Card (Full width span)
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -563,14 +602,15 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 2.dp),
+                            .padding(top = 6.dp, bottom = 0.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "File Categories",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Surface(
@@ -579,20 +619,21 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = if (uiState.isScanning) {
-                                    "Scanning storage..."
+                                    "Scanning..."
                                 } else {
-                                    "${uiState.totalScannedFiles} files found"
+                                    "${uiState.totalScannedFiles} files"
                                 },
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
                     }
                 }
 
-                // 2-Column Grid of 3D File Category Cards
+                // Compact 3-Column Grid (2 rows x 3 items)
                 items(
                     items = categories,
                     key = { it.id },
@@ -605,13 +646,40 @@ fun HomeScreen(
                     )
                 }
 
+                // Compact Horizontal Bookmarks Row
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    HomeBookmarksRow(
+                        bookmarkPaths = displayBookmarkPaths,
+                        onOpenFolder = { path ->
+                            if (onOpenExplorerAtPath != null) onOpenExplorerAtPath(path)
+                            else onBrowseStorageClick?.invoke()
+                        },
+                        onAddBookmarkClick = {
+                            bookmarkPaths = quickMovePrefs.getPinnedFolders()
+                            showAddBookmarkDialog = true
+                        },
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+
+                // New / Recent Files Section (last 7 days, preview of 5 + View all)
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    HomeNewFilesSection(
+                        recentFiles = previewRecentFiles,
+                        totalRecentCount = allRecentFiles.size,
+                        onFileClick = { file -> openRecentFileSmart(file) },
+                        onViewAllClick = { onRecentFilesClick?.invoke() },
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+
                 // Storage Tools Section (Full width span)
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(top = 6.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "Storage Tools",
@@ -726,6 +794,20 @@ fun HomeScreen(
                 bookmarkPaths = quickMovePrefs.getPinnedFolders()
             },
             onDismiss = { showBookmarksDialog = false }
+        )
+    }
+
+    if (showAddBookmarkDialog) {
+        AddBookmarkQuickDialog(
+            pinnedPaths = bookmarkPaths,
+            onTogglePin = { path ->
+                quickMovePrefs.togglePinFolder(path)
+                bookmarkPaths = quickMovePrefs.getPinnedFolders()
+            },
+            onBrowseExplorer = {
+                onBrowseStorageClick?.invoke()
+            },
+            onDismiss = { showAddBookmarkDialog = false }
         )
     }
 
@@ -1414,7 +1496,7 @@ fun StorageOverviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1428,22 +1510,23 @@ fun StorageOverviewCard(
                     ThreeDIconOrb(
                         icon = Icons.Default.Storage,
                         accentColor = heroAccent,
-                        orbSize = 48.dp,
-                        iconSize = 24.dp,
-                        cornerRadius = 15.dp,
+                        orbSize = 42.dp,
+                        iconSize = 21.dp,
+                        cornerRadius = 13.dp,
                         contentDescription = "Device Storage"
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
                             text = "Device Storage",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = if (isScanning) {
                                 "${storageStats.usedPercentage}% Used • Scanning..."
@@ -1451,6 +1534,7 @@ fun StorageOverviewCard(
                                 "${storageStats.usedPercentage}% Used • $totalScannedFiles files found"
                             },
                             style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.SansSerif,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -1458,12 +1542,12 @@ fun StorageOverviewCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
                 // Top-right 3D capacity pill badge — strictly single-line (no vertical wrapping)
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -1475,15 +1559,16 @@ fun StorageOverviewCard(
                         .border(
                             width = 1.dp,
                             color = Color.White.copy(alpha = 0.28f),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(12.dp)
                         )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = StorageStatsProvider.formatStorageSize(storageStats.totalBytes),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
                         softWrap = false
@@ -1491,26 +1576,26 @@ fun StorageOverviewCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 3D Glowing Gradient Progress Track
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(Color.Black.copy(alpha = 0.26f))
                     .border(
                         width = 1.dp,
                         color = Color.White.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(5.dp)
                     )
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(storageStats.usedFraction.coerceIn(0.03f, 1f))
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -1523,12 +1608,12 @@ fun StorageOverviewCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 3 Recessed 3D Glass Metric Pods
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ThreeDMetricPod(
                     label = "Total Storage",
@@ -1554,8 +1639,8 @@ fun StorageOverviewCard(
 }
 
 /**
- * 3D Elevated Category Card in the 2-column grid showing a 3D icon orb, category name,
- * supported formats hint, and sculpted file count pill badge.
+ * Compact 3D Elevated Category Card in the 3-column grid showing a crisp icon orb,
+ * compact file count pill badge, and concise category title.
  */
 @Composable
 fun FileCategoryCard(
@@ -1568,83 +1653,72 @@ fun FileCategoryCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("category_card_${category.id}"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         accentTint = category.accentColor,
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        elevation = 9.dp,
+        elevation = 7.dp,
         onClick = onClick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
                 ThreeDIconOrb(
                     icon = category.icon,
                     accentColor = category.accentColor,
-                    orbSize = 46.dp,
-                    iconSize = 23.dp,
-                    cornerRadius = 14.dp,
-                    contentDescription = category.name
+                    orbSize = 40.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 13.dp,
+                    contentDescription = category.name,
+                    modifier = Modifier.align(Alignment.Center)
                 )
 
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = category.accentColor.copy(alpha = 0.14f),
-                    modifier = Modifier.border(
-                        width = 1.dp,
-                        color = category.accentColor.copy(alpha = 0.28f),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                    shape = RoundedCornerShape(8.dp),
+                    color = category.accentColor.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .border(
+                            width = 1.dp,
+                            color = category.accentColor.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isScanning) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(9.dp),
+                                strokeWidth = 1.5.dp,
                                 color = category.accentColor
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        } else {
+                            Text(
+                                text = "${category.fileCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
-                        Text(
-                            text = "${category.fileCount} files",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
             Text(
                 text = category.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.titleSmall,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(3.dp))
-
-            Text(
-                text = category.extensionsHint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
